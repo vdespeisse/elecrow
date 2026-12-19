@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eink"
+version = "0.2.0"
+description = "Render anything on the CrowPanel ESP32-S3 4.2in e-paper display"
+requires-python = ">=3.9"
+dependencies = ["pillow", "pyserial"]
+
+[project.scripts]
+eink = "eink.cli:main"
+
+[tool.setuptools]
+packages = ["eink"]

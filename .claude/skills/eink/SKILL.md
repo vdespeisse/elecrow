@@ -1,68 +1,69 @@
 ---
 name: eink
-description: Render text, images, dashboards or anything visual on the user's CrowPanel ESP32-S3 4.2" e-paper display (400x300, black/white) plugged into the Mac over USB. Use when the user asks to show, display, draw, print or put something "on the e-ink", "on the screen", "on the display", "on the crowpanel", or to clear / sleep it.
+description: Render text, images, animations (GIFs, frame folders, JSON frame dumps, Python frame generators), dashboards or anything visual on the user's CrowPanel ESP32-S3 4.2" e-paper display (400x300, black/white), reachable over Wi-Fi or USB. Use when the user asks to show, display, draw, play, animate, print or put something "on the e-ink", "on the screen", "on the display", "on the crowpanel", or to clear / sleep it.
 ---
 
 # CrowPanel e-ink display
 
 Hardware: Elecrow CrowPanel ESP32-S3 E-Paper HMI 4.2" — 400x300 px, 1-bit black/white.
 This unit's panel is a UC8276C (GxEPD2_420_SE0420NQ04), NOT the SSD1683 the docs claim; needs GPIO41 + GPIO7 HIGH.
-Runs our firmware in `firmware/`, which receives raw frames; **all rendering happens on the Mac** with Pillow.
-Two transports, auto-selected by `epd.py`/`EPD()`:
-- **Wi-Fi** (preferred): TCP `crowpanel.local:3333`. No reset on connect, so `--partial` is fast (~0.7s).
-  Override with `--host IP` or env `EPD_HOST`. Board only needs power, not the Mac.
-- **USB** fallback: CH340 serial `/dev/cu.usbserial-*`. Opening the port RESETS the board (first
-  frame is a full refresh). Force with `--usb`.
-`epd.py ping` shows which transport was used plus the board's Wi-Fi state and IP.
+Our firmware (`firmware/`) only receives raw frames; **all rendering happens on the Mac** in the
+`eink` Python package. Repo: `/Users/vincentdespeisse/dev/elecrow`, venv `.venv` (CLI: `.venv/bin/eink`).
 
-All commands run from the repo root (`/Users/vincentdespeisse/dev/elecrow`) with `.venv/bin/python`.
+Transport is auto-selected: **Wi-Fi** `crowpanel.local:3333` if reachable, else **USB** serial
+(opening USB RESETS the board, so the first frame is a full refresh). Force: `--host IP`, env `EPD_HOST`, `--usb`.
+`eink ping` shows the transport used and the board's Wi-Fi state and IP.
 
-## Quick commands
+## CLI: `eink show` takes anything
 
 ```bash
-.venv/bin/python epd.py text "Hello\nworld"            # auto-sized, centered
-.venv/bin/python epd.py text "..." --size 28 --align left
-echo "multi line" | .venv/bin/python epd.py text -
-.venv/bin/python epd.py image photo.jpg [--fit cover] [--no-dither]
-.venv/bin/python epd.py clear      # full white refresh (also fixes ghosting)
-.venv/bin/python epd.py sleep      # panel deep sleep; image stays visible
-.venv/bin/python epd.py ping
-.venv/bin/python epd.py wifi "SSID"   # USB only; prompts for password -> the USER must run this
-                                       # themselves in a real terminal, never ask for/handle the password
-.venv/bin/python epd.py wifi --forget
+E=/Users/vincentdespeisse/dev/elecrow/.venv/bin/eink
+$E show photo.jpg                     # still: dithered, letterboxed (--fit cover|stretch, --no-dither, --invert)
+$E show anim.gif --loop               # animation forever (Ctrl-C); --loop 3 = 3 times
+$E show frames_dir/                   # folder of images, natural sort
+$E show "frames/*.png" --fps 1        # glob; --fps overrides per-frame durations
+$E show dump.json[.gz]                # JSON frames: RLE [[v,run],...] or grid rows; 0=black 1=white
+$E show gen.py:make_frames --step 2   # call a Python function returning image(s); --step keeps every Nth frame
+$E show X --preview /tmp/out.gif      # render what the panel would get, don't send (Read it to check)
+$E text "Hello\nworld" [--size 40] [--align left]     # auto-sized if no --size; "-" reads stdin
+$E clear | sleep | ping
+$E wifi "SSID"                        # USB only; prompts for the password -> the USER must run this in
+                                      # their own terminal; never ask for or handle the password yourself
 ```
-Flags: `--partial` (fast ~0.7s refresh, no flashing, may ghost). Over USB each call resets
-the board, so the first frame is a full ~3.5s refresh; over Wi-Fi partials are fast per call. For
-animations/counters keep ONE `EPD()` open and call `.show(img, partial=True)` repeatedly; do a full
-refresh every ~10 partials to clear ghosting.
-Other flags: `--rotate 180`, `--preview out.png` (render only; Read the PNG to
-check the layout before sending).
+Common: `--rotate 180`, `--partial` (fast refresh for a still), `--preview FILE`.
+Long animations with `--loop` run until Ctrl-C: start them in the background and tell the user how to stop.
 
-## Custom layouts (dashboards, charts, mixed content)
-
-Write a small script that builds a 400x300 PIL image and sends it:
+## Python API (custom renders: dashboards, charts, live data)
 
 ```python
-import sys; sys.path.insert(0, "/Users/vincentdespeisse/dev/elecrow")
-from PIL import Image, ImageDraw
-from epd import EPD, load_font, to_1bit, W, H
-img = Image.new("1", (W, H), 1)          # 1 = white, 0 = black
-d = ImageDraw.Draw(img)
-d.text((10, 10), "Title", font=load_font(36), fill=0)
-d.line((10, 55, 390, 55), fill=0, width=2)
-EPD().show(img)                           # or img.save("p.png") to preview first
-```
-Grayscale/photo content: build an "L" image and pass it through `to_1bit()` (Floyd-Steinberg dither).
-Matplotlib charts: save to PNG at 400x300 (figsize=(4,3), dpi=100), then `epd.py image chart.png --no-dither`.
+# run with /Users/vincentdespeisse/dev/elecrow/.venv/bin/python
+import eink
+eink.show("anim.gif", loop=2)                  # anything load() accepts, or a PIL image / list of images
+eink.show([img_a, (img_b, 3000)])              # frames with optional per-frame ms
 
-## Design tips for e-ink
-- Pure black on white, thick strokes (>=2px), fonts >= 14px. No emoji (Helvetica lacks them).
-- Fine grays only via dithering; avoid thin anti-aliased text in photos.
-- Always preview (`--preview` + Read the PNG) before sending anything non-trivial.
+img, d = eink.canvas()                         # 400x300 mode '1', white; fill=0 is black
+d.text((10, 10), "Title", font=eink.load_font(36), fill=0)
+d.line((10, 55, 390, 55), fill=0, width=2)
+with eink.Display() as disp:                   # keep one connection for many updates
+    disp.show(img)                             # full refresh (~3.5s, flashes)
+    disp.show(img2, partial=True)              # fast (~1s total over Wi-Fi), may ghost
+```
+`eink.load(spec)` -> `Animation(frames, durations)`; `eink.prepare()` converts to 1-bit, subsamples, merges
+duplicate frames; `eink.play(display, anim, loop=, partial=, full_every=)` is the player behind `show`.
+Any user script exposing `frames()` / `make_frames()` / `render()` can be shown with `eink show script.py`.
+Photos/grayscale: pass an "L"/RGB image, it is dithered. Matplotlib: figsize=(4,3), dpi=100, `--no-dither`.
+
+## Panel limits — plan around them
+- Partial refresh ≈ 0.75s on the panel, ~1s per frame end-to-end over Wi-Fi → **max ~1 fps**.
+  Animations authored at 70-100 ms/frame play slower; `--step 2..4` keeps the motion lively.
+- Every 40 partials the player does one full (flashing) refresh to clear ghosting
+  (`--full-every N`, 0 = never; `--full` = every frame). `eink clear` also clears ghosting.
+- Pure black/white; grays only via dithering. Thick strokes (>=2px), fonts >= 14px, no emoji.
+- Always `--preview` + Read the image before sending anything non-trivial.
+- The image persists with power off.
 
 ## Troubleshooting
-- "No CrowPanel found": Wi-Fi not reachable AND no USB. Check power / `epd.py ping --usb`.
-- Wi-Fi only works on 2.4 GHz networks. If crowpanel.local doesn't resolve, use the IP from `ping`.
-- "did not answer": firmware missing → `.venv/bin/pio run -d firmware -t upload`.
-- Port busy: close any serial monitor (`pio device monitor`) holding the port.
-- Ghosting: `epd.py clear`.
+- "No CrowPanel found": not reachable on Wi-Fi and no USB. Check power; `eink ping --usb` if plugged in.
+- Wi-Fi is 2.4 GHz only. If crowpanel.local doesn't resolve, use `--host <ip>`.
+- "did not answer" / firmware changes: `.venv/bin/pio run -d firmware -t upload` (USB). Close any serial
+  monitor holding the port first. Factory backup: `backup/factory_8MB.bin` (local only, gitignored).

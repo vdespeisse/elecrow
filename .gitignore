@@ -2,3 +2,4 @@
 firmware/.pio/
 backup/
 __pycache__/
+*.egg-info/

@@ -73,6 +73,7 @@ static void wifiStart() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(HOSTNAME);
   WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);  // no modem power-save: cuts per-frame latency jitter
   WiFi.begin(ssid.c_str(), prefs.getString("pass", "").c_str());
 }
 
