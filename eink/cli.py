@@ -7,6 +7,9 @@
   eink show frames_rle.json --loop 3        JSON frame dump (RLE or grid)
   eink show gen.py:make_frames --step 2     frames from a Python function
   eink show X --preview out.gif             render to a file instead of the panel
+  eink show my_dash.py --every 60           re-render a Python render() every minute (live)
+  eink dash [home] [--preview out.png]      built-in live dashboard (clock, weather, agenda)
+  eink config --city Lyon --lang fr         dashboard settings (~/.config/eink/config.json)
   eink text "Hello\\nworld" [--size 40] [--align left]
   eink clear | sleep | ping
   eink wifi "SSID" | eink wifi --forget     (USB; prompts for password)
@@ -15,13 +18,15 @@ Transport: Wi-Fi (crowpanel.local:3333) if reachable, else USB. Force with
 --host HOST[:PORT] / env EPD_HOST, or --usb.
 """
 import argparse
+import json
+import os
 import sys
 import time
 
 from PIL import Image
 
 from .display import Display
-from .player import play, prepare
+from .player import live, play, prepare
 from .render import render_text
 from .sources import Animation, load
 
@@ -39,7 +44,29 @@ def _preview(anim, path):
     print(f"preview: {len(anim)} frame(s) -> {path}")
 
 
+def _run_live(a, source, label):
+    d = _connect(a)
+    print(f"{label}: live every {a.every}s via {d.transport} (Ctrl-C to stop)")
+
+    def on_update(r):
+        stamp = time.strftime("%H:%M:%S")
+        if isinstance(r, Exception):
+            print(f"  {stamp} error: {r} (will retry)")
+        else:
+            print(f"  {stamp} updated ({'full' if r else 'partial'})")
+
+    try:
+        live(d, lambda: load(source), every=a.every, full_every=a.full_every, on_update=on_update,
+             fit=a.fit, dither=not a.no_dither, invert=a.invert)
+    except KeyboardInterrupt:
+        print("\nstopped")
+    finally:
+        d.close()
+
+
 def cmd_show(a):
+    if a.every:
+        return _run_live(a, a.source, a.source)
     anim = load(a.source)
     loop = True if a.loop == -1 else (a.loop or False)
     anim = prepare(anim, fit=a.fit, dither=not a.no_dither, invert=a.invert, step=a.step, fps=a.fps)
@@ -65,6 +92,56 @@ def cmd_show(a):
         print("\nstopped")
     finally:
         d.close()
+
+
+DASH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboards")
+
+
+def cmd_dash(a):
+    name = a.name
+    path = name if name.endswith(".py") else os.path.join(DASH_DIR, name + ".py")
+    if not os.path.exists(path):
+        avail = sorted(f[:-3] for f in os.listdir(DASH_DIR) if f.endswith(".py") and not f.startswith("_"))
+        sys.exit(f"eink: no dashboard {name!r}; available: {', '.join(avail)}")
+    source = path + ":render"
+    if a.preview:
+        return _preview(Animation([load(source).frames[0]]), a.preview)
+    if a.once:
+        d = _connect(a)
+        print(d.send_frame(prepare(load(source)).frames[0]), "via", d.transport)
+        return
+    _run_live(a, source, f"dashboard {name}")
+
+
+def cmd_config(a):
+    from . import data
+    cfg = data.load_config()
+    changed = False
+    if a.city:
+        cfg = {k: v for k, v in cfg.items() if k not in ("lat", "lon", "place")}
+        cfg["city"] = a.city
+        loc = data.location(cfg)  # geocode now so typos show up immediately
+        print(f"location: {loc['name']} ({loc['lat']:.2f}, {loc['lon']:.2f})")
+        cfg = data.load_config()
+    for key in ("lang", "units"):
+        if getattr(a, key):
+            cfg[key] = getattr(a, key)
+            changed = True
+    if a.add_calendar:
+        cfg.setdefault("calendars", [])
+        if a.add_calendar not in cfg["calendars"]:
+            cfg["calendars"].append(a.add_calendar)
+        changed = True
+    if a.clear_calendars:
+        cfg["calendars"] = []
+        changed = True
+    if changed:
+        data.save_config(cfg)
+    shown = dict(cfg)
+    if shown.get("calendars"):  # private iCal URLs contain secrets: don't echo them in full
+        shown["calendars"] = [c if not c.startswith(("http", "webcal")) else c[:40] + "…" for c in cfg["calendars"]]
+    print(f"{data.CONFIG_PATH}:")
+    print(json.dumps(shown, indent=2, ensure_ascii=False))
 
 
 def cmd_text(a):
@@ -126,7 +203,25 @@ def build_parser():
     s.add_argument("--full", action="store_true", help="full refresh every frame (no ghosting, flashes)")
     s.add_argument("--full-every", type=int, default=40, metavar="N",
                    help="full refresh every N partials to clear ghosting (0 = never)")
+    s.add_argument("--every", type=int, metavar="SEC",
+                   help="live mode: re-load/re-render the source every SEC seconds (clock-aligned)")
     s.set_defaults(func=cmd_show)
+
+    ds = sub.add_parser("dash", parents=[common, render], help="live dashboard (default: home)")
+    ds.add_argument("name", nargs="?", default="home", help="built-in name or path to a .py with render()")
+    ds.add_argument("--every", type=int, default=60, metavar="SEC")
+    ds.add_argument("--once", action="store_true", help="render and send once, then exit")
+    ds.add_argument("--full-every", type=int, default=30, metavar="N",
+                    help="full refresh every N updates (default 30 = every 30 min)")
+    ds.set_defaults(func=cmd_dash, fit="contain", no_dither=False, invert=False)
+
+    c = sub.add_parser("config", help="dashboard settings")
+    c.add_argument("--city", help="city for weather (geocoded via Open-Meteo)")
+    c.add_argument("--lang", choices=["en", "fr"])
+    c.add_argument("--units", choices=["celsius", "fahrenheit"])
+    c.add_argument("--add-calendar", metavar="ICS", help=".ics file path or URL (e.g. Google 'secret iCal address')")
+    c.add_argument("--clear-calendars", action="store_true")
+    c.set_defaults(func=cmd_config)
 
     t = sub.add_parser("text", parents=[common, render], help="render text")
     t.add_argument("text", nargs="?", help="text, or - for stdin; \\n for new lines")

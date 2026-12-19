@@ -9,8 +9,11 @@ description = "Render anything on the CrowPanel ESP32-S3 4.2in e-paper display"
 requires-python = ">=3.9"
 dependencies = ["pillow", "pyserial"]
 
+[project.optional-dependencies]
+calendar = ["icalendar", "recurring-ical-events"]
+
 [project.scripts]
 eink = "eink.cli:main"
 
 [tool.setuptools]
-packages = ["eink"]
+packages = ["eink", "eink.dashboards"]

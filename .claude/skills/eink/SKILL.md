@@ -53,8 +53,40 @@ duplicate frames; `eink.play(display, anim, loop=, partial=, full_every=)` is th
 Any user script exposing `frames()` / `make_frames()` / `render()` can be shown with `eink show script.py`.
 Photos/grayscale: pass an "L"/RGB image, it is dithered. Matplotlib: figsize=(4,3), dpi=100, `--no-dither`.
 
+## Dashboards (layout kit) — `eink.layout`, `eink.data`, `eink dash`
+
+```bash
+$E dash                       # built-in home dashboard, live (clock, weather, agenda/month, 24h temps)
+$E dash --once | --preview /tmp/d.png
+$E show my_dash.py --every 60 # any file with render() -> PIL image, re-rendered on the minute
+$E config --city Lyon --lang fr [--units fahrenheit] [--add-calendar URL_or_ics_path]
+```
+Config: `~/.config/eink/config.json` (chmod 600; may hold private iCal URLs — never print them in full,
+never commit them). Weather: Open-Meteo (no key, cached 10 min). Calendar needs `pip install -e .[calendar]`.
+
+Write a dashboard (template: `eink/dashboards/home.py`):
+```python
+from eink.layout import Screen, Box
+from eink import data
+def render():
+    s = Screen()
+    header, body = s.box.rows(34, "*")           # ints = px, "*"/"2*" = flex, 0.3 = fraction
+    s.fill(header); s.text(header.inset(10, 0), "Title", size=20, weight="bold", valign="middle", color=1)
+    left, right = body.inset(8).cols("*", 150, gap=10)
+    s.text(left, "42", weight="bold", align="center", valign="middle")   # size=None auto-fits
+    s.text(right, long_string, size=14, wrap=True)                       # wraps + ellipsis
+    # also: s.border/hline/vline(dashed=)/bar(frac)/bars(vals)/sparkline(vals)/month(date)/
+    #       icon(box, "sun|moon|cloud|partly|rain|drizzle|snow|storm|fog")/picture(box, pil_img)
+    return s.image()
+```
+Data helpers: `data.weather(lat, lon)` (temp, code, min/max, hourly_temp, hourly_rain, days),
+`data.location()`, `data.events(days=7)`, `data.wmo_icon/wmo_label(code)`, `data.long_date(d, lang)`.
+Fonts: `layout.font(size, weight)` — Helvetica Neue regular/bold/light/medium/condensed/black; `mono=True` Menlo.
+Live dashboards need a running process (Mac awake); run them in the background and tell the user how to stop.
+
 ## Panel limits — plan around them
-- Partial refresh ≈ 0.75s on the panel, ~1s per frame end-to-end over Wi-Fi → **max ~1 fps**.
+- Partial refresh ≈ 0.72s on the panel, ~0.8s per frame end-to-end over Wi-Fi → **max ~1.2 fps**.
+  Frames are sent compressed / as deltas automatically (big win on USB, neutral on Wi-Fi).
   Animations authored at 70-100 ms/frame play slower; `--step 2..4` keeps the motion lively.
 - Every 40 partials the player does one full (flashing) refresh to clear ghosting
   (`--full-every N`, 0 = never; `--full` = every frame). `eink clear` also clears ghosting.

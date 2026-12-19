@@ -24,6 +24,15 @@ eink text "Hello"
 eink clear | sleep | ping
 ```
 
+Dashboards:
+
+```bash
+eink config --city Lyon --lang fr               # weather location (Open-Meteo, no key)
+eink config --add-calendar "https://…/basic.ics" # optional; pip install -e .[calendar]
+eink dash                                       # live clock / weather / agenda, updates every minute
+eink show my_dash.py --every 60                 # your own: any render() -> PIL image
+```
+
 ```python
 import eink
 eink.show("animation.gif", loop=True)
@@ -31,7 +40,8 @@ img, draw = eink.canvas(); draw.text((10, 10), "hi", font=eink.load_font(40), fi
 eink.show(img)
 ```
 
-Panel: ~3.5 s full refresh, ~1 s partial (≈1 fps max for animations).
+Panel: ~3.5 s full refresh, ~0.8 s partial (≈1.2 fps max for animations). Frames travel
+PackBits-compressed, as XOR deltas when smaller, CRC-checked on the board.
 
 Hardware note: this unit's panel is a UC8276C (`GxEPD2_420_SE0420NQ04`), not the SSD1683 the
 Elecrow docs mention, and the board needs GPIO41 and GPIO7 driven high to power it.

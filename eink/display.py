@@ -118,6 +118,7 @@ class Display:
     """Connection to the display. Display() picks Wi-Fi if reachable, else USB."""
 
     def __init__(self, port=None, host=None, usb=False):
+        self._args = (host, usb, port)
         self.t = connect(host, usb, port)
         self.info = ""
         self.last = None          # bytes of the frame on the panel, if known (enables deltas)
@@ -207,6 +208,15 @@ class Display:
 
     def close(self):
         self.t.close()
+
+    def reconnect(self):
+        try:
+            self.t.close()
+        except OSError:
+            pass
+        self.t = connect(*self._args)
+        self.last = None
+        self._sync()
 
     def __enter__(self):
         return self

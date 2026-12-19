@@ -92,3 +92,37 @@ def show(spec, display=None, **kwargs):
     finally:
         if own:
             display.close()
+
+
+def live(display, render, every=60, align=True, full_every=30, on_update=None, **prep):
+    """Re-render and show forever: render() -> image (or anything load() accepts).
+
+    every: seconds between renders; align: wake on wall-clock boundaries (e.g. top of the minute).
+    Unchanged frames are not re-sent. Partial refreshes, with a full one every `full_every` updates.
+    """
+    since_full = None
+    last = None
+    while True:
+        try:
+            out = render()
+            anim = load(out) if not hasattr(out, "mode") else Animation([out])
+            img = prepare(anim, **prep).frames[0]
+            if last is None or ImageChops.difference(last, img).getbbox() is not None:
+                full = since_full is None or (full_every and since_full >= full_every)
+                display.send_frame(img, partial=not full)
+                since_full = 0 if full else since_full + 1
+                last = img
+                if on_update:
+                    on_update(full)
+        except (ConnectionError, OSError, RuntimeError) as e:
+            # Keep going across Wi-Fi drops / board restarts: reconnect next round.
+            if on_update:
+                on_update(e)
+            try:
+                display.reconnect()
+                since_full = None
+                last = None
+            except Exception:
+                pass
+        now = time.time()
+        time.sleep(every - (now % every) if align else every)
