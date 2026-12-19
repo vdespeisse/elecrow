@@ -5,14 +5,21 @@ Usage:
   epd.py text "Hello world" [--size 48] [--align center|left]
   epd.py image photo.jpg [--fit contain|cover] [--no-dither]
   epd.py clear | sleep | ping
-Common flags: --partial (fast refresh, may ghost), --rotate 180, --port /dev/cu.xxx,
+  epd.py wifi "SSID"        (over USB; prompts for the password, stores it on the board)
+  epd.py wifi --forget      (erase Wi-Fi credentials)
+Common flags: --partial (fast refresh, may ghost), --rotate 180,
               --preview out.png (render only, don't send)
+Transport: Wi-Fi (crowpanel.local:3333) if reachable, else USB serial. Force with
+           --usb, --host HOST[:PORT] or env EPD_HOST.
 
 As a library:  from epd import EPD, render_text;  EPD().show(render_text("hi"))
 """
 import argparse
 import glob
+import os
+import socket
 import sys
+import threading
 import time
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -20,6 +27,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 W, H = 400, 300
 FRAME = W * H // 8
 BAUD = 115200
+DEFAULT_HOST = "crowpanel.local"
+TCP_PORT = 3333
 FONT_CANDIDATES = [
     "/System/Library/Fonts/Helvetica.ttc",
     "/System/Library/Fonts/SFNS.ttf",
@@ -106,23 +115,117 @@ def pack(img):
 
 # ---------- transport ----------
 
-class EPD:
+class _Serial:
+    name = "usb"
+
     def __init__(self, port=None):
         import serial
         self.ser = serial.Serial()
         self.ser.port = port or find_port()
         self.ser.baudrate = BAUD
         self.ser.timeout = 0.2
-        self.ser.dtr = False  # avoid auto-reset on open
+        self.ser.dtr = False  # macOS still toggles them on open, which resets the board
         self.ser.rts = False
         self.ser.open()
+        self.where = self.ser.port
+
+    def write(self, data):
+        self.ser.write(data)
+        self.ser.flush()
+
+    def readline(self):
+        return self.ser.readline()
+
+    def drain(self):
+        self.ser.reset_input_buffer()
+
+    def close(self):
+        self.ser.close()
+
+
+class _TCP:
+    name = "wifi"
+
+    def __init__(self, host, port=TCP_PORT, timeout=3):
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.sock.settimeout(0.2)
+        self.buf = b""
+        self.where = f"{host}:{port}"
+
+    def write(self, data):
+        self.sock.sendall(data)
+
+    def readline(self):
+        while b"\n" not in self.buf:
+            try:
+                chunk = self.sock.recv(1024)
+            except socket.timeout:
+                return b""
+            if not chunk:
+                raise ConnectionError("display closed the connection")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return line + b"\n"
+
+    def drain(self):
+        self.buf = b""
+
+    def close(self):
+        self.sock.close()
+
+
+def _resolve(host, timeout):
+    """getaddrinfo with a timeout (mDNS lookups can hang for seconds when the board is off)."""
+    out = []
+
+    def lookup():
+        try:
+            out.append(socket.gethostbyname(host))
+        except OSError:
+            pass
+
+    t = threading.Thread(target=lookup, daemon=True)
+    t.start()
+    t.join(timeout)
+    return out[0] if out else None
+
+
+def connect(host=None, usb=False, port=None):
+    if usb:
+        return _Serial(port)
+    host = host or os.environ.get("EPD_HOST")
+    explicit = bool(host)
+    host = host or DEFAULT_HOST
+    h, _, p = host.partition(":")
+    try:
+        ip = _resolve(h, 2.0 if not explicit else 5.0)
+        if ip:
+            return _TCP(ip, int(p or TCP_PORT))
+    except OSError:
+        pass
+    if explicit:
+        sys.exit(f"Could not reach the display at {host}")
+    return _Serial(port)
+
+
+class EPD:
+    """Connection to the display. EPD() picks Wi-Fi if reachable, else USB."""
+
+    def __init__(self, port=None, host=None, usb=False):
+        self.t = connect(host, usb, port)
+        self.info = ""
         self._sync()
 
+    @property
+    def transport(self):
+        return f"{self.t.name} ({self.t.where})"
+
     def _sync(self):
-        # The board may reset when the port opens; wait until it answers a ping.
+        # Over USB the board resets when the port opens; wait until it answers a ping.
         deadline = time.time() + 8
         while time.time() < deadline:
-            self.ser.reset_input_buffer()
+            self.t.drain()
             self._send(b"?", b"")
             if self._reply(1.0).startswith("OK"):
                 return
@@ -133,13 +236,14 @@ class EPD:
         for b in payload:
             chk ^= b
         n = len(payload)
-        self.ser.write(b"EPD" + mode + bytes([n & 0xFF, n >> 8]) + payload + bytes([chk]))
-        self.ser.flush()
+        self.t.write(b"EPD" + mode + bytes([n & 0xFF, n >> 8]) + payload + bytes([chk]))
 
     def _reply(self, timeout):
         deadline = time.time() + timeout
         while time.time() < deadline:
-            line = self.ser.readline().decode(errors="replace").strip()
+            line = self.t.readline().decode(errors="replace").strip()
+            if line.startswith("INFO"):
+                self.info = line[5:]
             if line.startswith(("OK", "ERR")):
                 return line
         return "ERR timeout"
@@ -148,7 +252,7 @@ class EPD:
         self._send(mode, payload)
         r = self._reply(timeout)
         if not r.startswith("OK"):
-            raise RuntimeError(r)
+            raise RuntimeError(r + (f" [{self.info}]" if self.info else ""))
         return r
 
     def show(self, img, partial=False, rotate=0):
@@ -164,11 +268,26 @@ class EPD:
     def sleep(self):
         return self.cmd(b"S")
 
+    def ping(self):
+        self.cmd(b"?")
+        return self.info
+
+    def set_wifi(self, ssid, password):
+        payload = f"{ssid}\n{password}".encode() if ssid else b""
+        self.cmd(b"W", payload, timeout=25)
+        return self.info
+
+    def close(self):
+        self.t.close()
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=["text", "image", "clear", "sleep", "ping"])
-    ap.add_argument("arg", nargs="?", help="text (use - for stdin) or image path")
+    ap.add_argument("action", choices=["text", "image", "clear", "sleep", "ping", "wifi"])
+    ap.add_argument("arg", nargs="?", help="text (use - for stdin), image path, or Wi-Fi SSID")
+    ap.add_argument("--forget", action="store_true", help="wifi: erase stored credentials")
+    ap.add_argument("--usb", action="store_true", help="force USB serial")
+    ap.add_argument("--host", help="force Wi-Fi host[:port] (default: crowpanel.local, or env EPD_HOST)")
     ap.add_argument("--size", type=int)
     ap.add_argument("--align", default="center", choices=["center", "left"])
     ap.add_argument("--fit", default="contain", choices=["contain", "cover"])
@@ -193,7 +312,17 @@ def main():
         print(f"preview saved to {a.preview}")
         return
 
-    epd = EPD(a.port)
+    if a.action == "wifi":
+        import getpass
+        if not a.forget and not a.arg:
+            sys.exit("usage: epd.py wifi SSID   (or --forget)")
+        pw = "" if a.forget else getpass.getpass(f"Password for '{a.arg}': ")
+        epd = EPD(a.port, usb=True)
+        print("Connecting..." if not a.forget else "Forgetting Wi-Fi...")
+        print(epd.set_wifi(None if a.forget else a.arg, pw))
+        return
+
+    epd = EPD(a.port, host=a.host, usb=a.usb)
     t = time.time()
     if img is not None:
         r = epd.show(img, partial=a.partial)
@@ -202,8 +331,8 @@ def main():
     elif a.action == "sleep":
         r = epd.sleep()
     else:
-        r = epd.cmd(b"?")
-    print(f"{r}  ({time.time() - t:.1f}s)")
+        r = epd.ping()
+    print(f"{r}  via {epd.transport}  ({time.time() - t:.1f}s)")
 
 
 if __name__ == "__main__":
