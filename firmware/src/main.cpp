@@ -9,6 +9,10 @@
 //   mode '?' : len = 0, ping; replies "INFO ..." line (wifi state, ip) before OK
 //   mode 'W' : payload = "ssid\npassword", store Wi-Fi credentials in NVS and connect
 //              (empty payload = forget credentials, Wi-Fi off)
+//   mode 'Z' : compressed frame. payload = <flags:u8> <packbits data> <crc32:u32 LE>
+//              flags bit0 = partial refresh, bit1 = data is XOR delta against the current frame.
+//              PackBits: n in 0..127 -> n+1 literal bytes follow; n in 128..255 -> next byte x(n-126).
+//              crc32 (zlib/IEEE) of the resulting 15000-byte frame; mismatch -> "ERR crc", frame unchanged.
 // Device replies one line: "OK <mode> <ms>" or "ERR <reason>". Prints "READY crowpanel42 400x300" on boot.
 // mDNS: crowpanel.local, service _epd._tcp on port 3333.
 #include <Arduino.h>
@@ -37,7 +41,10 @@ static const int W = 400, H = 300, FRAME = W * H / 8;
 #endif
 GxEPD2_BW<EPD_CLASS, EPD_CLASS::HEIGHT> display(EPD_CLASS(PIN_CS, PIN_DC, PIN_RST, PIN_BUSY));
 
-static uint8_t frame[FRAME];
+static const int RX_MAX = FRAME + FRAME / 64 + 16;  // worst-case PackBits expansion + header
+static uint8_t frame[FRAME];  // what is on the panel (1 = black)
+static uint8_t rx[RX_MAX];    // incoming payload
+static uint8_t work[FRAME];   // decode scratch
 static Preferences prefs;
 static WiFiServer server(TCP_PORT);
 static bool mdnsStarted = false;
@@ -59,12 +66,42 @@ static bool readExact(Stream &io, uint8_t *dst, size_t n, uint32_t timeoutMs) {
   return true;
 }
 
+// Write the frame straight to the controller (GxEPD2 bitmaps are 1 = white, ours 1 = black: invert).
 static void showFrame(bool partial) {
-  if (partial) display.setPartialWindow(0, 0, W, H);
-  else display.setFullWindow();
-  display.fillScreen(GxEPD_WHITE);
-  display.drawBitmap(0, 0, frame, W, H, GxEPD_BLACK);
-  display.display(partial);
+  if (partial) display.epd2.writeImage(frame, 0, 0, W, H, true);
+  else display.epd2.writeImageForFullRefresh(frame, 0, 0, W, H, true);
+  display.epd2.refresh(partial);
+  display.epd2.writeImageAgain(frame, 0, 0, W, H, true);
+  if (!partial) display.epd2.powerOff();
+}
+
+static uint32_t crc32(const uint8_t *d, size_t n) {
+  uint32_t c = 0xFFFFFFFF;
+  while (n--) {
+    c ^= *d++;
+    for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320 & -(c & 1));
+  }
+  return ~c;
+}
+
+// PackBits decode into out[FRAME]; returns false unless it produces exactly FRAME bytes.
+static bool unpackbits(const uint8_t *in, size_t n, uint8_t *out) {
+  size_t i = 0, o = 0;
+  while (i < n) {
+    uint8_t c = in[i++];
+    if (c < 128) {
+      size_t run = c + 1;
+      if (i + run > n || o + run > FRAME) return false;
+      memcpy(out + o, in + i, run);
+      i += run; o += run;
+    } else {
+      size_t run = c - 126;
+      if (i >= n || o + run > FRAME) return false;
+      memset(out + o, in[i++], run);
+      o += run;
+    }
+  }
+  return o == FRAME;
 }
 
 static void wifiStart() {
@@ -109,12 +146,12 @@ static void handle(Stream &io, uint8_t &sync) {
     if (!readExact(io, hdr, 3, 500)) { io.println("ERR header-timeout"); return; }
     char mode = (char)hdr[0];
     uint16_t len = hdr[1] | (hdr[2] << 8);
-    if (len > FRAME) { io.println("ERR too-long"); return; }
-    if (len && !readExact(io, frame, len, 3000)) { io.println("ERR payload-timeout"); return; }
+    if (len > RX_MAX) { io.println("ERR too-long"); return; }
+    if (len && !readExact(io, rx, len, 3000)) { io.println("ERR payload-timeout"); return; }
     uint8_t chk;
     if (!readExact(io, &chk, 1, 500)) { io.println("ERR checksum-timeout"); return; }
     uint8_t x = 0;
-    for (uint16_t i = 0; i < len; i++) x ^= frame[i];
+    for (uint16_t i = 0; i < len; i++) x ^= rx[i];
     if (x != chk) { io.println("ERR checksum"); return; }
 
     uint32_t t0 = millis();
@@ -122,8 +159,20 @@ static void handle(Stream &io, uint8_t &sync) {
       case 'F':
       case 'P':
         if (len != FRAME) { io.println("ERR bad-frame-size"); return; }
+        memcpy(frame, rx, FRAME);
         showFrame(mode == 'P');
         break;
+      case 'Z': {
+        if (len < 6) { io.println("ERR bad-z"); return; }
+        uint8_t flags = rx[0];
+        uint32_t want = rx[len - 4] | (rx[len - 3] << 8) | (rx[len - 2] << 16) | ((uint32_t)rx[len - 1] << 24);
+        if (!unpackbits(rx + 1, len - 5, work)) { io.println("ERR bad-packbits"); return; }
+        if (flags & 2) for (int i = 0; i < FRAME; i++) work[i] ^= frame[i];
+        if (crc32(work, FRAME) != want) { io.println("ERR crc"); return; }
+        memcpy(frame, work, FRAME);
+        showFrame(flags & 1);
+        break;
+      }
       case 'C':
         memset(frame, 0, FRAME);
         showFrame(false);
@@ -135,7 +184,7 @@ static void handle(Stream &io, uint8_t &sync) {
         printInfo(io);
         break;
       case 'W': {
-        String s((const char *)frame, len);
+        String s((const char *)rx, len);
         int nl = s.indexOf('\n');
         String ssid = nl < 0 ? s : s.substring(0, nl);
         String pass = nl < 0 ? "" : s.substring(nl + 1);
@@ -168,7 +217,7 @@ void setup() {
   pinMode(PIN_PWR, OUTPUT);
   digitalWrite(PIN_PWR, HIGH);
   delay(100);
-  Serial.setRxBufferSize(FRAME + 64);
+  Serial.setRxBufferSize(RX_MAX + 64);
   Serial.begin(115200);
   SPI.begin(PIN_SCK, -1, PIN_MOSI, PIN_CS);
   display.init(0, true, 2, false);
@@ -189,7 +238,7 @@ void loop() {
   wifiPoll();
   if (mdnsStarted) {
     if (!client || !client.connected()) {
-      WiFiClient next = server.available();
+      WiFiClient next = server.accept();
       if (next) { client = next; clientSync = 0; }
     }
     if (client && client.connected()) handle(client, clientSync);

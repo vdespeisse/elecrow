@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 
+from .codec import encode_z
 from .render import W, H, FRAME, pack, to_1bit
 
 BAUD = 115200
@@ -119,6 +120,9 @@ class Display:
     def __init__(self, port=None, host=None, usb=False):
         self.t = connect(host, usb, port)
         self.info = ""
+        self.last = None          # bytes of the frame on the panel, if known (enables deltas)
+        self.compress = True
+        self.bytes_sent = 0
         self._sync()
 
     @property
@@ -140,6 +144,7 @@ class Display:
         for b in payload:
             chk ^= b
         n = len(payload)
+        self.bytes_sent += n + 7
         self.t.write(b"EPD" + mode + bytes([n & 0xFF, n >> 8]) + payload + bytes([chk]))
 
     def _reply(self, timeout):
@@ -165,11 +170,28 @@ class Display:
         return self.send_frame(to_1bit(img), partial)
 
     def send_frame(self, img, partial=False):
-        """Send an already-converted 400x300 mode '1' image."""
-        return self.cmd(b"P" if partial else b"F", pack(img))
+        """Send an already-converted 400x300 mode '1' image (compressed / as a delta when smaller)."""
+        raw = pack(img)
+        if self.compress:
+            z = encode_z(raw, partial, self.last)
+            if len(z) < len(raw):
+                try:
+                    r = self.cmd(b"Z", z)
+                    self.last = raw
+                    return r
+                except RuntimeError as e:
+                    if "unknown-mode" not in str(e) and "crc" not in str(e) and "bad-" not in str(e):
+                        raise
+                    self.compress = "unknown-mode" not in str(e)  # old firmware: stop trying
+                    self.last = None
+        r = self.cmd(b"P" if partial else b"F", raw)
+        self.last = raw
+        return r
 
     def clear(self):
-        return self.cmd(b"C")
+        r = self.cmd(b"C")
+        self.last = bytes(FRAME)
+        return r
 
     def sleep(self):
         return self.cmd(b"S")
