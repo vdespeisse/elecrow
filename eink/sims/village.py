@@ -25,7 +25,7 @@ WATER, PLAIN, FOREST, MOUNT = 0, 1, 2, 3
 TRIBES = 3
 SPEED = 3.0          # px per tick when walking
 ROAD = 14.0          # footfall before a step shows as road
-TICKS_PER_FRAME = 2
+TICKS_PER_FRAME = 3
 
 
 # ---------------------------------------------------------------- sprites
