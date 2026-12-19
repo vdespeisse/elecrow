@@ -33,11 +33,13 @@ eink dash                                       # live clock / weather / agenda,
 eink show my_dash.py --every 60                 # your own: any render() -> PIL image
 ```
 
-Simulation: a tiny pixel civilisation that lives on the panel (tribes farm, build, trade, fight):
+Simulation: a tiny pixel civilisation that lives on the panel. Villagers farm, chop, carry, build,
+trade, march to war, get wounded and die, each one visible:
 
 ```bash
-eink sim --seed 42 -v            # forever, ~1 frame/s; Ctrl-C to stop
-eink sim --preview civ.gif       # 120-frame GIF instead
+eink sim --seed 42 -v            # village view (default), forever, ~1 frame/s; Ctrl-C to stop
+eink sim civ                     # zoomed-out map with dozens of villages
+eink sim --preview sim.gif       # 120-frame GIF instead
 ```
 
 ```python

@@ -85,13 +85,17 @@ Fonts: `layout.font(size, weight)` — Helvetica Neue regular/bold/light/medium/
 Live dashboards need a running process (Mac awake); run them in the background and tell the user how to stop.
 
 ## Simulations — `eink sim`
-`eink sim [civ] [--seed N] [--speed 3] [--warmup TICKS] [--full-every 120] [-v]` runs an autonomous
-world on the panel forever (~1 frame/s; Ctrl-C to stop). `--preview out.gif --frames 120` renders a GIF instead.
-`civ` (`eink/sims/civ.py`, `World(seed).step()` / `.render()` / `.stats()`): 66x50 tiles of 6px, no text.
-Four tribes (house glyphs: solid / hollow / flat-roof with door / checker) gather food and wood, farm,
-build, grow hamlets into castles (capital = flag), found villages, trade (carts), wear roads by walking,
-war over touching borders (armies of ✕, sparks, captured or razed towns -> ruins); big empires split
-(the far province and towns nearer to it than to the capital secede). Forests regrow on old-growth land.
+`eink sim [village|civ] [--seed N] [--speed TICKS] [--warmup TICKS] [--full-every 120] [-v]` runs an
+autonomous world on the panel forever (~1 frame/s; Ctrl-C to stop). `--preview out.gif --frames 120` = GIF.
+- `village` (default, `eink/sims/village.py`): zoomed in, 25x18 tiles of 16px, 3 tribes, a few villages.
+  Every villager is an individual sprite whose state is visible: idle (standing/sitting, zzz), walking,
+  farming (hoe; crops grow furrow -> sprout -> stalk -> ripe), chopping (axe; trees shrink to stumps),
+  carrying (sack / logs overhead), building (scaffold -> house), trading, settling, soldier (spear),
+  fighting (sparks), wounded (bent with cane and a +, limps home to heal), dead (body, then a grave).
+  Children are born, grow up, age and die. Tribes: solid head / hollow head / wide hat; house styles differ.
+  War from proximity + tribe temper; villages get captured; far villages of big tribes rebel.
+- `civ` (`eink/sims/civ.py`): map scale, 66x50 tiles of 6px, 4 tribes, dozens of villages, empires.
+`World(seed).step()` / `.render()` / `.stats()` for both.
 Only one program can drive the panel: stop `eink dash` before `eink sim` and vice versa.
 
 ## Panel limits — plan around them

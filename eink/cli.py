@@ -9,7 +9,7 @@
   eink show X --preview out.gif             render to a file instead of the panel
   eink show my_dash.py --every 60           re-render a Python render() every minute (live)
   eink dash [home] [--preview out.png]      built-in live dashboard (clock, weather, agenda)
-  eink sim [civ] [--seed 7] [--speed 3]      autonomous civilisation, ~1 frame/s, forever
+  eink sim [village|civ] [--seed 7]         autonomous civilisation, ~1 frame/s, forever
   eink config --city Lyon --lang fr         dashboard settings (~/.config/eink/config.json)
   eink text "Hello\\nworld" [--size 40] [--align left]
   eink clear | sleep | ping
@@ -119,7 +119,9 @@ def cmd_sim(a):
     try:
         mod = importlib.import_module(f".sims.{a.name}", __package__)
     except ModuleNotFoundError:
-        sys.exit(f"eink: no simulation {a.name!r}; available: civ")
+        sys.exit(f"eink: no simulation {a.name!r}; available: village, civ")
+    if a.speed is None:
+        a.speed = getattr(mod, "TICKS_PER_FRAME", 3)
     world = mod.World(seed=a.seed)
     for _ in range(a.warmup):
         world.step()
@@ -268,9 +270,9 @@ def build_parser():
     ds.set_defaults(func=cmd_dash, fit="contain", no_dither=False, invert=False)
 
     sm = sub.add_parser("sim", parents=[common], help="run an autonomous simulation on the panel")
-    sm.add_argument("name", nargs="?", default="civ")
+    sm.add_argument("name", nargs="?", default="village", help="village (zoomed-in, default) or civ (map scale)")
     sm.add_argument("--seed", type=int, help="world seed (default: random)")
-    sm.add_argument("--speed", type=int, default=3, help="simulation ticks per frame (default 3)")
+    sm.add_argument("--speed", type=int, help="simulation ticks per frame (default: per sim, 2 for village)")
     sm.add_argument("--interval", type=float, default=1.0, help="min seconds per frame (default 1)")
     sm.add_argument("--warmup", type=int, default=0, metavar="TICKS", help="simulate this many ticks before showing")
     sm.add_argument("--full-every", type=int, default=120, metavar="N",
