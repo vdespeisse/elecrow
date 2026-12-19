@@ -237,9 +237,13 @@ void loop() {
 
   wifiPoll();
   if (mdnsStarted) {
-    if (!client || !client.connected()) {
-      WiFiClient next = server.accept();
-      if (next) { client = next; clientSync = 0; }
+    // A newcomer always replaces the current client: a peer that vanished without closing
+    // (Mac asleep, Wi-Fi drop) would otherwise hold the only slot forever.
+    WiFiClient next = server.accept();
+    if (next) {
+      if (client) client.stop();
+      client = next;
+      clientSync = 0;
     }
     if (client && client.connected()) handle(client, clientSync);
   }

@@ -9,6 +9,7 @@
   eink show X --preview out.gif             render to a file instead of the panel
   eink show my_dash.py --every 60           re-render a Python render() every minute (live)
   eink dash [home] [--preview out.png]      built-in live dashboard (clock, weather, agenda)
+  eink sim [civ] [--seed 7] [--speed 3]      autonomous civilisation, ~1 frame/s, forever
   eink config --city Lyon --lang fr         dashboard settings (~/.config/eink/config.json)
   eink text "Hello\\nworld" [--size 40] [--align left]
   eink clear | sleep | ping
@@ -113,6 +114,57 @@ def cmd_dash(a):
     _run_live(a, source, f"dashboard {name}")
 
 
+def cmd_sim(a):
+    import importlib
+    try:
+        mod = importlib.import_module(f".sims.{a.name}", __package__)
+    except ModuleNotFoundError:
+        sys.exit(f"eink: no simulation {a.name!r}; available: civ")
+    world = mod.World(seed=a.seed)
+    for _ in range(a.warmup):
+        world.step()
+    print(f"sim {a.name}: seed {world.seed}")
+    if a.preview:
+        frames = []
+        for _ in range(a.frames):
+            frames.append(world.render())
+            for _ in range(a.speed):
+                world.step()
+        return _preview(Animation(frames, [int(a.interval * 1000)] * len(frames)), a.preview)
+    d = _connect(a)
+    print(f"  via {d.transport}, {a.speed} ticks/frame, full refresh every {a.full_every} frames (Ctrl-C to stop)")
+    since_full = None
+    n = 0
+    try:
+        while True:
+            t0 = time.time()
+            try:
+                full = since_full is None or (a.full_every and since_full >= a.full_every)
+                d.send_frame(world.render(), partial=not full)
+                since_full = 0 if full else since_full + 1
+            except (ConnectionError, OSError, RuntimeError) as e:
+                print(f"  {time.strftime('%H:%M:%S')} error: {e} (retrying)")
+                time.sleep(3)
+                try:
+                    d.reconnect()
+                except Exception:
+                    pass
+                since_full = None
+                continue
+            for _ in range(a.speed):
+                world.step()
+            n += 1
+            if a.verbose and n % 60 == 0:
+                print("  " + world.stats()[:160])
+            rest = a.interval - (time.time() - t0)
+            if rest > 0:
+                time.sleep(rest)
+    except KeyboardInterrupt:
+        print(f"\nstopped at tick {world.tick}")
+    finally:
+        d.close()
+
+
 def cmd_config(a):
     from . import data
     cfg = data.load_config()
@@ -214,6 +266,19 @@ def build_parser():
     ds.add_argument("--full-every", type=int, default=30, metavar="N",
                     help="full refresh every N updates (default 30 = every 30 min)")
     ds.set_defaults(func=cmd_dash, fit="contain", no_dither=False, invert=False)
+
+    sm = sub.add_parser("sim", parents=[common], help="run an autonomous simulation on the panel")
+    sm.add_argument("name", nargs="?", default="civ")
+    sm.add_argument("--seed", type=int, help="world seed (default: random)")
+    sm.add_argument("--speed", type=int, default=3, help="simulation ticks per frame (default 3)")
+    sm.add_argument("--interval", type=float, default=1.0, help="min seconds per frame (default 1)")
+    sm.add_argument("--warmup", type=int, default=0, metavar="TICKS", help="simulate this many ticks before showing")
+    sm.add_argument("--full-every", type=int, default=120, metavar="N",
+                    help="full refresh every N frames to clear ghosting (default 120 = ~2 min)")
+    sm.add_argument("--preview", metavar="FILE.gif", help="write an animated preview instead of sending")
+    sm.add_argument("--frames", type=int, default=120, help="frames in the preview")
+    sm.add_argument("-v", "--verbose", action="store_true", help="print world stats every minute")
+    sm.set_defaults(func=cmd_sim)
 
     c = sub.add_parser("config", help="dashboard settings")
     c.add_argument("--city", help="city for weather (geocoded via Open-Meteo)")

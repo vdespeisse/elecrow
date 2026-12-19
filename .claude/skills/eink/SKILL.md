@@ -84,6 +84,16 @@ Data helpers: `data.weather(lat, lon)` (temp, code, min/max, hourly_temp, hourly
 Fonts: `layout.font(size, weight)` — Helvetica Neue regular/bold/light/medium/condensed/black; `mono=True` Menlo.
 Live dashboards need a running process (Mac awake); run them in the background and tell the user how to stop.
 
+## Simulations — `eink sim`
+`eink sim [civ] [--seed N] [--speed 3] [--warmup TICKS] [--full-every 120] [-v]` runs an autonomous
+world on the panel forever (~1 frame/s; Ctrl-C to stop). `--preview out.gif --frames 120` renders a GIF instead.
+`civ` (`eink/sims/civ.py`, `World(seed).step()` / `.render()` / `.stats()`): 66x50 tiles of 6px, no text.
+Four tribes (house glyphs: solid / hollow / flat-roof with door / checker) gather food and wood, farm,
+build, grow hamlets into castles (capital = flag), found villages, trade (carts), wear roads by walking,
+war over touching borders (armies of ✕, sparks, captured or razed towns -> ruins); big empires split
+(the far province and towns nearer to it than to the capital secede). Forests regrow on old-growth land.
+Only one program can drive the panel: stop `eink dash` before `eink sim` and vice versa.
+
 ## Panel limits — plan around them
 - Partial refresh ≈ 0.72s on the panel, ~0.8s per frame end-to-end over Wi-Fi → **max ~1.2 fps**.
   Frames are sent compressed / as deltas automatically (big win on USB, neutral on Wi-Fi).
@@ -96,6 +106,8 @@ Live dashboards need a running process (Mac awake); run them in the background a
 
 ## Troubleshooting
 - "No CrowPanel found": not reachable on Wi-Fi and no USB. Check power; `eink ping --usb` if plugged in.
+- Only one Wi-Fi client is served at a time; a new connection takes over from the previous one.
+  Don't run `eink dash` and `eink sim` (or two scripts) at once — they steal the panel from each other.
 - Wi-Fi is 2.4 GHz only. If crowpanel.local doesn't resolve, use `--host <ip>`.
 - "did not answer" / firmware changes: `.venv/bin/pio run -d firmware -t upload` (USB). Close any serial
   monitor holding the port first. Factory backup: `backup/factory_8MB.bin` (local only, gitignored).

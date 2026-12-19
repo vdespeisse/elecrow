@@ -16,4 +16,4 @@ calendar = ["icalendar", "recurring-ical-events"]
 eink = "eink.cli:main"
 
 [tool.setuptools]
-packages = ["eink", "eink.dashboards"]
+packages = ["eink", "eink.dashboards", "eink.sims"]
