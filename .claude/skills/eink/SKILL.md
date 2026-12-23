@@ -1,14 +1,15 @@
 ---
 name: eink
-description: Render text, images, animations (GIFs, frame folders, JSON frame dumps, Python frame generators), dashboards or anything visual on the user's CrowPanel ESP32-S3 4.2" e-paper display (400x300, black/white), reachable over Wi-Fi or USB. Use when the user asks to show, display, draw, play, animate, print or put something "on the e-ink", "on the screen", "on the display", "on the crowpanel", or to clear / sleep it.
+description: Render text, images, animations (GIFs, frame folders, JSON frame dumps, Python frame generators), dashboards, simulations or anything visual on the user's CrowPanel ESP32-S3 4.2" e-paper display (400x300, black/white), reachable over Wi-Fi or USB. Use when the user asks to show, display, draw, play, animate, print or put something "on the e-ink", "on the screen", "on the display", "on the crowpanel", or to clear / sleep it.
 ---
 
 # CrowPanel e-ink display
 
 Hardware: Elecrow CrowPanel ESP32-S3 E-Paper HMI 4.2" — 400x300 px, 1-bit black/white.
-This unit's panel is a UC8276C (GxEPD2_420_SE0420NQ04), NOT the SSD1683 the docs claim; needs GPIO41 + GPIO7 HIGH.
-Our firmware (`firmware/`) only receives raw frames; **all rendering happens on the Mac** in the
-`eink` Python package. Repo: `/Users/vincentdespeisse/dev/elecrow`, venv `.venv` (CLI: `.venv/bin/eink`).
+Panel controller: UC8276C (GxEPD2_420_SE0420NQ04, default firmware env) or SSD1683 on some batches (env
+`crowpanel42_ssd1683`); needs GPIO41 + GPIO7 HIGH. First-time setup: see `AGENTS.md` (`./setup.sh`).
+Our firmware (`firmware/`) only receives raw frames; **all rendering happens on the computer** in the
+`eink` Python package. Run everything from the repo root; venv `.venv` (CLI: `.venv/bin/eink`).
 
 Transport is auto-selected: **Wi-Fi** `crowpanel.local:3333` if reachable, else **USB** serial
 (opening USB RESETS the board, so the first frame is a full refresh). Force: `--host IP`, env `EPD_HOST`, `--usb`.
@@ -17,7 +18,7 @@ Transport is auto-selected: **Wi-Fi** `crowpanel.local:3333` if reachable, else 
 ## CLI: `eink show` takes anything
 
 ```bash
-E=/Users/vincentdespeisse/dev/elecrow/.venv/bin/eink
+E=.venv/bin/eink                      # from the repo root
 $E show photo.jpg                     # still: dithered, letterboxed (--fit cover|stretch, --no-dither, --invert)
 $E show anim.gif --loop               # animation forever (Ctrl-C); --loop 3 = 3 times
 $E show frames_dir/                   # folder of images, natural sort
@@ -36,7 +37,7 @@ Long animations with `--loop` run until Ctrl-C: start them in the background and
 ## Python API (custom renders: dashboards, charts, live data)
 
 ```python
-# run with /Users/vincentdespeisse/dev/elecrow/.venv/bin/python
+# run with .venv/bin/python from the repo root
 import eink
 eink.show("anim.gif", loop=2)                  # anything load() accepts, or a PIL image / list of images
 eink.show([img_a, (img_b, 3000)])              # frames with optional per-frame ms
@@ -81,11 +82,12 @@ def render():
 ```
 Data helpers: `data.weather(lat, lon)` (temp, code, min/max, hourly_temp, hourly_rain, days),
 `data.location()`, `data.events(days=7)`, `data.wmo_icon/wmo_label(code)`, `data.long_date(d, lang)`.
-Fonts: `layout.font(size, weight)` — Helvetica Neue regular/bold/light/medium/condensed/black; `mono=True` Menlo.
-Live dashboards need a running process (Mac awake); run them in the background and tell the user how to stop.
+Fonts: `layout.font(size, weight)` — Helvetica Neue regular/bold/light/medium/condensed/black on macOS
+(DejaVu/Arial fallback elsewhere); `mono=True` Menlo.
+Live dashboards need a running process (computer awake); run them in the background and tell the user how to stop.
 
 ## Simulations — `eink sim`
-`eink sim [village|civ] [--seed N] [--speed TICKS] [--warmup TICKS] [--full-every 120] [-v]` runs an
+`eink sim [village|civ] [--seed N] [--speed TICKS] [--warmup TICKS] [--full-every 600] [-v]` runs an
 autonomous world on the panel forever (~1 frame/s; Ctrl-C to stop). `--preview out.gif --frames 120` = GIF.
 - `village` (default, `eink/sims/village.py`): zoomed in, 25x18 tiles of 16px, 3 tribes, a few villages.
   Every villager is an individual sprite whose state is visible: idle (standing/sitting, zzz), walking,
@@ -102,8 +104,9 @@ Only one program can drive the panel: stop `eink dash` before `eink sim` and vic
 - Partial refresh ≈ 0.72s on the panel, ~0.8s per frame end-to-end over Wi-Fi → **max ~1.2 fps**.
   Frames are sent compressed / as deltas automatically (big win on USB, neutral on Wi-Fi).
   Animations authored at 70-100 ms/frame play slower; `--step 2..4` keeps the motion lively.
-- Every 40 partials the player does one full (flashing) refresh to clear ghosting
-  (`--full-every N`, 0 = never; `--full` = every frame). `eink clear` also clears ghosting.
+- A full (flashing) refresh clears the ghosting partial refreshes leave behind. Defaults: every 600 frames
+  (~10 min) for `show --loop` and `sim`, hourly for `dash` (`--full-every N`, 0 = never; `--full` = every
+  frame). `eink clear` also clears ghosting.
 - Pure black/white; grays only via dithering. Thick strokes (>=2px), fonts >= 14px, no emoji.
 - Always `--preview` + Read the image before sending anything non-trivial.
 - The image persists with power off.
@@ -113,5 +116,6 @@ Only one program can drive the panel: stop `eink dash` before `eink sim` and vic
 - Only one Wi-Fi client is served at a time; a new connection takes over from the previous one.
   Don't run `eink dash` and `eink sim` (or two scripts) at once — they steal the panel from each other.
 - Wi-Fi is 2.4 GHz only. If crowpanel.local doesn't resolve, use `--host <ip>`.
-- "did not answer" / firmware changes: `.venv/bin/pio run -d firmware -t upload` (USB). Close any serial
-  monitor holding the port first. Factory backup: `backup/factory_8MB.bin` (local only, gitignored).
+- "did not answer" / firmware changes: `.venv/bin/pio run -d firmware -t upload` (USB; add
+  `-e crowpanel42_ssd1683` for SSD1683 panels). Close any serial monitor holding the port first.
+  Factory backup (made by setup.sh): `backup/factory_8MB.bin` (local only, gitignored).

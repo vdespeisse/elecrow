@@ -255,8 +255,8 @@ def build_parser():
     s.add_argument("--no-dither", action="store_true", help="hard threshold instead of dithering")
     s.add_argument("--invert", action="store_true")
     s.add_argument("--full", action="store_true", help="full refresh every frame (no ghosting, flashes)")
-    s.add_argument("--full-every", type=int, default=40, metavar="N",
-                   help="full refresh every N partials to clear ghosting (0 = never)")
+    s.add_argument("--full-every", type=int, default=600, metavar="N",
+                   help="full refresh every N partials to clear ghosting (default 600 = ~10 min at 1 fps; 0 = never)")
     s.add_argument("--every", type=int, metavar="SEC",
                    help="live mode: re-load/re-render the source every SEC seconds (clock-aligned)")
     s.set_defaults(func=cmd_show)
@@ -265,18 +265,18 @@ def build_parser():
     ds.add_argument("name", nargs="?", default="home", help="built-in name or path to a .py with render()")
     ds.add_argument("--every", type=int, default=60, metavar="SEC")
     ds.add_argument("--once", action="store_true", help="render and send once, then exit")
-    ds.add_argument("--full-every", type=int, default=30, metavar="N",
-                    help="full refresh every N updates (default 30 = every 30 min)")
+    ds.add_argument("--full-every", type=int, default=60, metavar="N",
+                    help="full refresh every N updates (default 60 = once an hour)")
     ds.set_defaults(func=cmd_dash, fit="contain", no_dither=False, invert=False)
 
     sm = sub.add_parser("sim", parents=[common], help="run an autonomous simulation on the panel")
     sm.add_argument("name", nargs="?", default="village", help="village (zoomed-in, default) or civ (map scale)")
     sm.add_argument("--seed", type=int, help="world seed (default: random)")
-    sm.add_argument("--speed", type=int, help="simulation ticks per frame (default: per sim, 2 for village)")
+    sm.add_argument("--speed", type=int, help="simulation ticks per frame (default: per sim, 3 for village)")
     sm.add_argument("--interval", type=float, default=1.0, help="min seconds per frame (default 1)")
     sm.add_argument("--warmup", type=int, default=0, metavar="TICKS", help="simulate this many ticks before showing")
-    sm.add_argument("--full-every", type=int, default=120, metavar="N",
-                    help="full refresh every N frames to clear ghosting (default 120 = ~2 min)")
+    sm.add_argument("--full-every", type=int, default=600, metavar="N",
+                    help="full refresh every N frames to clear ghosting (default 600 = ~10 min; 0 = never)")
     sm.add_argument("--preview", metavar="FILE.gif", help="write an animated preview instead of sending")
     sm.add_argument("--frames", type=int, default=120, help="frames in the preview")
     sm.add_argument("-v", "--verbose", action="store_true", help="print world stats every minute")

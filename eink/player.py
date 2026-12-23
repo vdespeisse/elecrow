@@ -37,7 +37,7 @@ def prepare(anim: Animation, fit="contain", dither=True, invert=False, step=1, f
     return Animation(frames, out_durs, anim.name)
 
 
-def play(display, anim: Animation, loop=False, partial=True, full_every=40,
+def play(display, anim: Animation, loop=False, partial=True, full_every=600,
          on_frame: Optional[Callable[[int, int], None]] = None, prepared=False, **prep):
     """Show every frame; honour durations as a minimum (the panel needs ~0.8s per partial).
 
@@ -94,7 +94,7 @@ def show(spec, display=None, **kwargs):
             display.close()
 
 
-def live(display, render, every=60, align=True, full_every=30, on_update=None, **prep):
+def live(display, render, every=60, align=True, full_every=60, on_update=None, **prep):
     """Re-render and show forever: render() -> image (or anything load() accepts).
 
     every: seconds between renders; align: wake on wall-clock boundaries (e.g. top of the minute).

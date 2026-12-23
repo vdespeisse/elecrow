@@ -37,7 +37,7 @@
 static const int W = 400, H = 300, FRAME = W * H / 8;
 
 #ifndef EPD_CLASS
-#define EPD_CLASS GxEPD2_420_SE0420NQ04  // UC8276C (this unit); alt: GxEPD2_420_GYE042A87 (SSD1683)
+#define EPD_CLASS GxEPD2_420_SE0420NQ04  // UC8276C; the crowpanel42_ssd1683 env builds for SSD1683
 #endif
 GxEPD2_BW<EPD_CLASS, EPD_CLASS::HEIGHT> display(EPD_CLASS(PIN_CS, PIN_DC, PIN_RST, PIN_BUSY));
 

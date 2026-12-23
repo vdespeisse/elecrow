@@ -13,8 +13,20 @@ DEFAULT_HOST = "crowpanel.local"
 TCP_PORT = 3333
 
 
+CH340_VID = 0x1A86  # the board's USB-serial chip
+
+
 def find_port():
-    ports = sorted(glob.glob("/dev/cu.usbserial-*") + glob.glob("/dev/cu.wchusbserial*"))
+    """The board's USB serial port on macOS, Linux or Windows."""
+    ports = []
+    try:
+        from serial.tools import list_ports
+        ports = sorted(p.device for p in list_ports.comports() if p.vid == CH340_VID)
+    except Exception:
+        pass
+    if not ports:
+        ports = sorted(glob.glob("/dev/cu.usbserial-*") + glob.glob("/dev/cu.wchusbserial*")
+                       + glob.glob("/dev/ttyUSB*"))
     if not ports:
         raise RuntimeError("No CrowPanel found: not reachable on Wi-Fi and no USB serial port.")
     return ports[0]

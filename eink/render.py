@@ -3,20 +3,33 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 W, H = 400, 300
 FRAME = W * H // 8
-FONT_CANDIDATES = [
+FONT_CANDIDATES = [  # macOS, Linux, Windows
     "/System/Library/Fonts/Helvetica.ttc",
     "/System/Library/Fonts/SFNS.ttf",
     "/Library/Fonts/Arial Unicode.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+]
+BOLD_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
 ]
 
 
-def load_font(size):
-    for path in FONT_CANDIDATES:
+def load_font(size, bold=False):
+    for path in (BOLD_CANDIDATES if bold else []) + FONT_CANDIDATES:
         try:
             return ImageFont.truetype(path, size)
         except OSError:
             continue
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size)  # Pillow >= 10.1: scalable built-in font
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def canvas():

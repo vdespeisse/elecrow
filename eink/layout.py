@@ -39,7 +39,7 @@ def font(size, weight="regular", mono=False):
                 f = ImageFont.truetype(FONT_FILE, size, index=FONT_INDEX.get(weight, 0))
         except OSError:
             from .render import load_font
-            f = load_font(size)
+            f = load_font(size, bold=weight in ("bold", "black"))
         _font_cache[key] = f
     return _font_cache[key]
 
