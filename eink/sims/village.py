@@ -4,11 +4,19 @@ Three tribes on a 25x18 map of 16px tiles. People are born, grow up, farm (crops
 chop trees (they shrink to stumps), carry food and logs home, build houses, idle and chat, found new
 villages, march to war with spears, fight, get wounded (bent over a cane, a + overhead, limping home
 to heal) and die (a body, then a grave). Tribes are told apart by their heads and house styles.
+Children come from couples: two adults meet at a door, go inside (a heart over the house) and come
+out with a baby.
 
     w = World(seed=1)
     for _ in range(100):
         w.step()
     img = w.render()        # 400x300 mode '1'
+
+Two controls, used by the phone page (eink/webapp.py); call them between steps:
+
+    w.give_aids()           # one random healthy villager gets sick (drawn as a skeleton in black); couples pass it on
+    w.set_genocide(True)    # the largest village hunts down the smallest one, then the next, until off
+    w.status()              # live counts
 """
 import heapq
 import math
@@ -26,6 +34,9 @@ TRIBES = 3
 SPEED = 3.0          # px per tick when walking
 ROAD = 14.0          # footfall before a step shows as road
 TICKS_PER_FRAME = 3
+INSIDE = 24          # ticks a couple spends in the house
+SICK_LIFE = (1800, 2800)  # ticks left to live once infected (healthy lives: 4000-6500)
+HUNTER_HP = 6
 
 
 # ---------------------------------------------------------------- sprites
@@ -70,6 +81,13 @@ CHILD = _g(["..##...", "..##...", ".####..", "..##...", "..#.#.."])
 CORPSE = _g(["###.......", "###########", "###.#..#.#."])
 GRAVE = _g(["..#..", ".###.", "..#..", "..#..", ".###.", "#####"])
 SPARK = _g(["#...#", ".#.#.", "..#..", ".#.#.", "#...#"])
+HEART = _g([".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."])
+SKULL = _g([".#####.", "#######", "#..#..#", "#..#..#", "###.###", ".#####.", ".#.#.#."])
+SKULL_SMALL = _g([".###.", "#.#.#", "#####", ".#.#."])
+FIRE = [_g(["....#....", "...##....", "...###.#.", ".#.####..", ".######..", "####.###.", "###...###",
+            "##.....##", "##..#..##", ".##.#.##."]),
+        _g(["......#..", "....##...", ".#.###...", "..#####..", ".######.#", ".###.###.", "###...###",
+            "##..#..##", "##..#..##", ".##...##."])]
 ZZZ = _g(["###", "..#", ".#.", "###"])
 
 FIR = [_g(["...", ".#.", "###", ".#."]),
@@ -193,7 +211,7 @@ class Person:
         self.timer = world.rng.randint(5, 25)
         self.hp = self.maxhp = 3
         self.age = 0 if child else world.rng.randint(0, 1500)
-        self.life = world.rng.randint(5000, 8000)
+        self.life = world.rng.randint(4000, 6500)
         self.child_until = 700 if child else 0
         self.carry = None
         self.target = None
@@ -205,6 +223,11 @@ class Person:
         self.ox, self.oy = world.rng.uniform(-3, 3), world.rng.uniform(-2, 3)
         self.moved = 0.0
         self.sitting = False
+        self.partner = None       # while visiting a house as a couple
+        self.house = None
+        self.love_cool = 0        # tick before which no new visit
+        self.sick = False
+        self.prey = None
 
     @property
     def child(self):
@@ -252,6 +275,10 @@ class World:
         self.weary = {}
         self.temper = [self.rng.uniform(0.5, 1.8) for _ in range(TRIBES)]
         self.owner = [-1] * N
+        self.births = 0
+        self.genocide = False
+        self.hunt = None          # (attacking village, target village) while genocide is on
+        self.pings = []           # [person, expiry]: ring around the newly infected
         self._place()
         self._territory()
 
@@ -405,6 +432,8 @@ class World:
         for v in self.villages:
             if v.alive:
                 self._village(v)
+        if self.genocide:
+            self._genocide()
         for p in list(self.people):
             if p.alive:
                 self._person(p)
@@ -421,10 +450,44 @@ class World:
         self.graves = [g for g in self.graves if g[2] > self.tick]
         self.ruins = [r for r in self.ruins if r[1] > self.tick]
         self.sparks = [s for s in self.sparks if s[2] > self.tick]
+        self.pings = [g for g in self.pings if g[1] > self.tick and g[0].alive]
         if self.tick % 50 == 0:
             self._rebellion()
         if not any(p.alive for p in self.people):
+            on = self.genocide
             self.__init__(seed=rng.randrange(1 << 30))
+            self.genocide = on
+
+    # ---- controls (call between steps)
+    def give_aids(self):
+        """Infect one random healthy villager, an adult if possible. False if there is none."""
+        well = [p for p in self.people if p.alive and not p.sick]
+        pool = [p for p in well if not p.child and p.state != "inside" and p.life - p.age > 1200] or \
+            [p for p in well if not p.child] or well
+        if not pool:
+            return False
+        p = self.rng.choice(pool)
+        self._infect(p)
+        self.pings.append([p, self.tick + 18])
+        return True
+
+    def set_genocide(self, on):
+        """While on, the largest village hunts down the smallest, then the next smallest..."""
+        self.genocide = bool(on)
+        if not self.genocide:
+            self.hunt = None
+            for p in self.people:
+                if p.alive and p.state == "hunt":
+                    self._stand_down(p)
+
+    def status(self):
+        alive = [p for p in self.people if p.alive]
+        out = {"people": len(alive), "sick": sum(p.sick for p in alive),
+               "villages": sum(v.alive for v in self.villages), "births": self.births,
+               "genocide": self.genocide, "hunt": None}
+        if self.hunt:
+            out["hunt"] = [len(v.people(self)) for v in self.hunt]
+        return out
 
     def _village(self, v):
         rng = self.rng
@@ -439,11 +502,8 @@ class World:
             if rng.random() < 0.01:
                 self._die(rng.choice(folk))  # famine
         cap = 3 * len(v.houses)
-        if self.tick % 25 == v.id % 25 and v.food > 10 + 1.5 * len(folk) and len(folk) < cap and len(adults) >= 2:
-            cx, cy = _center(rng.choice(v.houses))
-            c = Person(self, v, cx, cy + 4, child=True)
-            self.people.append(c)
-            v.food -= 6
+        if self.tick % 12 == v.id % 12 and len(adults) >= 2:
+            self._matchmake(v, folk, adults, cap)
         want_fields = min(5, 2 + len(adults) // 3)
         if len(v.fields) < want_fields and self.tick % 20 == 0:
             t = self._free_tile(v, 2.2, 3.7, plain_only=True)
@@ -456,6 +516,8 @@ class World:
                 v.building, v.build_left = t, 24
                 v.wood -= 5
                 self._clear(t)
+        if self.hunt and v in self.hunt:
+            return                # under attack / busy attacking: no settlers, traders or raids
         if v.cool > 0:
             v.cool -= 1
         elif len(adults) >= 4:
@@ -564,15 +626,20 @@ class World:
         p.timer = delay
         p.sitting = False
 
+    def _ground(self, t):
+        """t, or the closest walkable tile if t is water or rock (house fronts can hang over the shore)."""
+        return t if t in self.mainland else min(self.mainland, key=lambda n: (_tdist(n, t), n))
+
     def _go_home(self, p):
-        path = self.route(p.tile, p.home.tile) if p.home.alive else None
+        here = self._ground(p.tile)
+        path = self.route(here, p.home.tile) if p.home.alive else None
         if path is None:
             homes = [v for v in self.villages if v.alive and v.tribe == p.tribe]
             if not homes:
                 self._die(p)
                 return
             p.home = min(homes, key=lambda v: _tdist(v.tile, p.tile))
-            path = self.route(p.tile, p.home.tile)
+            path = self.route(here, p.home.tile)
             if path is None:
                 self._die(p)
                 return
@@ -616,11 +683,12 @@ class World:
         if p.wounded and p.state == "idle" and rng.random() < 0.01:
             p.hp += 1
         # fighting overrides everything
-        if not p.child and not (p.wounded) and p.state not in ("fight",):
+        if not p.child and not (p.wounded) and p.state not in ("fight", "hunt", "inside"):
             foe = self._enemy_near(p, 30 if p.soldier else 18 if self._near_home(p) else 0)
             if foe:
                 p.state, p.foe = "fight", foe
                 p.sitting = False
+                self._part(p)
         speed = SPEED * (0.4 if p.wounded else 0.7 if p.child else 1.0)
         s = p.state
         if s == "idle":
@@ -653,6 +721,10 @@ class World:
             p.timer -= 1
             if p.timer <= 0:
                 self._work_done(p)
+        elif s in ("door", "inside", "family"):
+            self._visit(p)
+        elif s == "hunt":
+            self._hunting(p, speed)
         elif s == "return":
             if self._walk(p, speed):
                 v = p.home
@@ -688,16 +760,218 @@ class World:
                 p.y += dy / d * min(speed, d - 7)
                 p.moved += speed
             elif rng.random() < 0.12:
-                f.hp -= 1
-                self.sparks.append([f.x, f.y - 6, self.tick + 3])
-                k = (min(p.tribe, f.tribe), max(p.tribe, f.tribe))
-                self.weary[k] = self.weary.get(k, 0) + 1
-                if f.hp <= 0:
-                    self._die(f)
-                elif f.wounded:
-                    f.foe = None
-                    f.carry = None
-                    self._go_home(f)
+                self._hit(p, f)
+
+    def _hit(self, p, f):
+        f.hp -= 1
+        self.sparks.append([f.x, f.y - 6, self.tick + 3])
+        k = (min(p.tribe, f.tribe), max(p.tribe, f.tribe))
+        self.weary[k] = self.weary.get(k, 0) + 1
+        if f.hp <= 0:
+            self._die(f)
+        elif f.wounded:
+            f.foe = None
+            f.carry = None
+            self._part(f)
+            self._go_home(f)
+
+    # ---- couples
+    def _matchmake(self, v, folk, adults, cap):
+        """Send two free adults to a house of the village; they come out with a baby."""
+        rng = self.rng
+        if self.hunt and v is self.hunt[1]:
+            return
+        free = [p for p in adults if p.state == "idle" and not p.wounded and p.love_cool <= self.tick]
+        well = [p for p in free if not p.sick]
+        # a carrier looks for someone healthy even when food or room is short, or it would rarely spread
+        carriers = [p for p in free if p.sick] if well else []
+        couples = sum(1 for p in adults if p.partner is not None) // 2
+        if len(free) < 2 or len(folk) + couples >= cap + (3 if carriers else 0):
+            return
+        if v.food <= 10 + len(folk) and not carriers:
+            return
+        taken = {p.house for p in adults if p.partner is not None}
+        houses = [t for t in v.houses if t not in taken]
+        if not houses:
+            return
+        if carriers:
+            a, b = rng.choice(carriers), rng.choice(well)
+        else:
+            a, b = rng.sample(free, 2)
+        house = rng.choice(houses)
+        paths = [self.route(self._ground(p.tile), house) for p in (a, b)]
+        if None in paths:
+            return
+        for p, q, path in ((a, b, paths[0]), (b, a, paths[1])):
+            self._go(p, path, "love")
+            p.partner, p.house = q, house
+
+    def _part(self, p):
+        """Call off p's visit (if any)."""
+        q, p.partner, p.house = p.partner, None, None
+        if q is not None and q.partner is p:
+            q.partner = q.house = None
+            if q.alive and (q.task == "love"):
+                q.state, q.task, q.timer = "idle", None, 10
+
+    def _visit(self, p):
+        """At the door, inside, or just out again with the baby."""
+        q, v = p.partner, p.home
+        p.timer -= 1
+        if p.state == "family":
+            if p.timer <= 0:
+                p.state, p.task, p.timer = "idle", None, self.rng.randint(8, 30)
+            return
+        if q is None or not q.alive or q.partner is not p or q.home is not v or p.house not in v.houses:
+            self._part(p)
+            p.state, p.task, p.timer = "idle", None, 10
+        elif p.state == "door":
+            if q.state == "door":
+                p.state = q.state = "inside"
+                p.timer = q.timer = INSIDE
+            elif p.timer <= 0:    # stood up
+                self._part(p)
+                p.state, p.task, p.timer = "idle", None, 10
+        elif p.timer <= 0:
+            self._family(p, q)
+
+    def _family(self, p, q):
+        v = p.home
+        cx, cy = _center(p.house)
+        c = Person(self, v, cx, cy + 11, child=True)
+        c.state = "family"
+        c.timer = 9
+        self.people.append(c)
+        self.births += 1
+        v.food = max(0.0, v.food - 2)
+        sick = p.sick or q.sick
+        for who, dx in ((p, -7), (q, 7), (c, 0)):
+            if sick:
+                self._infect(who)
+            who.x, who.y = cx + dx, cy + (11 if who is c else 9)
+            who.partner = who.house = None
+            if who is not c:
+                who.state, who.timer, who.face = "family", 9, 1 if dx < 0 else -1
+            who.love_cool = self.tick + 150
+
+    def _infect(self, p):
+        if not p.sick:
+            p.sick = True
+            p.life = min(p.life, p.age + self.rng.randint(*SICK_LIFE))
+
+    # ---- genocide
+    def _ready(self, v):
+        """Adults of v who can be sent hunting right now."""
+        return [p for p in v.people(self) if not p.child and not p.wounded and p.partner is None and
+                p.state in ("idle", "go", "work", "return") and
+                p.task not in ("settle", "settle-wait", "trade", "raid")]
+
+    def _genocide(self):
+        """Pick attacker and target (kept until one of them is gone) and keep hunters coming."""
+        live = [v for v in self.villages if v.alive and v.people(self)]
+        if self.hunt:
+            a, b = self.hunt
+            if a not in live or b not in live:
+                if b not in live and a in live:
+                    a.food += 25  # plunder
+                self.hunt = None
+            elif self.tick % 25 == 0 and not self._hunters(a) and not self._ready(a):
+                self.hunt = None  # nobody left who can fight: let another village take over
+        if self.hunt is None:
+            size = {v: len(v.people(self)) for v in live}
+            able = [v for v in live if self._hunters(v) or self._ready(v)]
+            if len(live) < 2 or not able:
+                for p in self.people:
+                    if p.alive and p.state == "hunt":
+                        self._stand_down(p)
+                return
+            a = max(able, key=lambda v: (size[v], -v.id))
+            b = min((v for v in live if v is not a), key=lambda v: (size[v], v.id))
+            self.hunt = (a, b)
+            for p in self.people:
+                if p.alive and p.state == "hunt":
+                    p.prey, p.path = None, []
+                    if p.home is a:
+                        p.hp = p.maxhp
+                    else:
+                        self._stand_down(p)
+        elif self.tick % 25:
+            return
+        a, b = self.hunt
+        adults = sum(1 for p in a.people(self) if not p.child)
+        stay = min(adults - 1, max(1, adults // 4))   # someone has to feed the village
+        want = adults - stay - len(self._hunters(a))
+        ready = sorted(self._ready(a), key=lambda p: p.state != "idle")
+        for i, p in enumerate(ready[:max(0, want)]):
+            p.state, p.task, p.timer = "hunt", None, i * 2
+            p.path, p.pi, p.prey, p.foe, p.target, p.carry = [], 0, None, None, None, None
+            p.soldier, p.sitting = True, False
+            p.hp = p.maxhp = HUNTER_HP
+
+    def _hunters(self, v):
+        return [p for p in self.people if p.alive and p.state == "hunt" and p.home is v]
+
+    def _stand_down(self, p):
+        p.prey = p.foe = None
+        self._go_home(p)
+
+    def _hunting(self, p, speed):
+        if self.hunt is None or p.home is not self.hunt[0]:
+            self._stand_down(p)
+            return
+        if p.timer > 0:
+            p.timer -= 1
+            return
+        p.soldier = True
+        f = p.prey
+        if f is None or not f.alive or f.home is not self.hunt[1]:
+            busy = {}
+            for q in self._hunters(p.home):
+                if q is not p and q.prey is not None:
+                    busy[q.prey] = busy.get(q.prey, 0) + 1
+            f = min((q for q in self.hunt[1].people(self)), default=None,
+                    key=lambda q: math.hypot(q.x - p.x, q.y - p.y) + 20 * busy.get(q, 0))
+            p.prey, p.path = f, []
+            if f is None:
+                return
+        dx, dy = f.x - p.x, f.y - p.y
+        d = math.hypot(dx, dy)
+        if f.state == "inside" and d < 14:   # dragged out of the house
+            q = f.partner
+            self._part(f)
+            for who in (f, q):
+                if who is not None and who.alive:
+                    who.state, who.task, who.timer = "idle", None, 5
+        if d <= 9:
+            p.path = []
+            p.face = 1 if dx > 0 else -1
+            if self.rng.random() < 0.2:
+                self._hit(p, f)
+            return
+        speed *= 1.2
+        if d > 26:
+            goal = self._ground(f.tile)
+            if not p.path or p.pi >= len(p.path) or (p.path[-1] != goal and self.tick % 8 == p.id % 8):
+                p.path, p.pi = self.route(self._ground(p.tile), goal) or [], 0
+                if len(p.path) > 1:
+                    p.pi = 1
+            if p.path:
+                self._walk(p, speed)
+                return
+        # close (or no way round): straight at them
+        p.path = []
+        p.face = 1 if dx > 0 else -1
+        p.x += dx / d * min(speed, d - 7)
+        p.y += dy / d * min(speed, d - 7)
+        p.moved += speed
+
+    def _hostile(self, p, q):
+        if self.hunt:
+            a, b = self.hunt
+            if (p.home is a and q.home is b and p.state == "hunt") or \
+                    (p.home is b and q.home is a and q.state == "hunt"):
+                return True
+        return self.at_war(p.tribe, q.tribe)
 
     def _near_home(self, p):
         return _tdist(p.tile, p.home.tile) <= 3
@@ -707,7 +981,8 @@ class World:
             return None
         best, bd = None, r
         for q in self.people:
-            if q.alive and q.tribe != p.tribe and not q.child and not q.wounded and self.at_war(p.tribe, q.tribe):
+            if q.alive and q is not p and not q.child and not q.wounded and q.state != "inside" and \
+                    self._hostile(p, q):
                 if not (p.soldier or q.soldier):
                     continue  # civilians don't start fights with civilians
                 d = math.hypot(q.x - p.x, q.y - p.y)
@@ -770,7 +1045,12 @@ class World:
     def _arrive(self, p):
         rng = self.rng
         task = p.task
-        if task in ("tend", "harvest", "chop", "build"):
+        if task == "love":
+            cx, cy = _center(p.house or p.home.tile)
+            p.state, p.timer = "door", 60
+            left = p.partner is None or p.partner.state != "door" or p.partner.x > cx
+            p.x, p.y, p.face = cx + (-7 if left else 7), cy + 9, 1 if left else -1
+        elif task in ("tend", "harvest", "chop", "build"):
             p.state = "work"
             p.timer = {"tend": 14, "harvest": 12, "chop": 18, "build": 30}[task]
             # stand beside the work, facing it
@@ -791,6 +1071,7 @@ class World:
             o = p.target
             if o.alive and o.tribe != p.tribe and self.at_war(p.tribe, o.tribe):
                 defenders = [q for q in o.people(self) if not q.child and not q.wounded and
+                             q.state != "inside" and
                              _tdist(q.tile, o.tile) <= 3]
                 if not defenders:
                     self._capture(o, p)
@@ -869,6 +1150,7 @@ class World:
                 key=lambda o: len(o.people(self))).capital = True
 
     def _die(self, p):
+        self._part(p)
         p.alive = False
         p.dead_t = 25
         p.carry = None
@@ -926,7 +1208,7 @@ class World:
                         self.war.discard(k)
                         self.rel[k] = 15.0
                         for p in self.people:
-                            if p.alive and p.soldier and p.tribe in k:
+                            if p.alive and p.soldier and p.tribe in k and p.state != "hunt":
                                 p.foe = None
                                 self._go_home(p)
                 elif r < -35 and (c > 0 or near.get(k, 0) > 0.5):
@@ -970,7 +1252,7 @@ class World:
                 v.tribe = new
                 for p in v.people(self):
                     p.tribe = new
-                    if p.soldier:
+                    if p.soldier and p.state != "hunt":
                         p.foe = None
                         self._go_home(p)
             reb.capital = True
@@ -1011,6 +1293,20 @@ class World:
                         if 0 <= x < W_ and 0 <= y < H_:
                             px[x, y] = 1
             put(gl, ox, oy, 0, mirror)
+
+        def negative(gl, ox, oy, mirror=0):
+            """White sprite in a solid black silhouette, itself edged in white."""
+            ox, oy = int(ox), int(oy)
+            pts = {(ox + (mirror - 1 - dx if mirror else dx), oy + dy) for dx, dy in gl}
+            for rad, c in ((3, 1), (2, 0)):
+                for x, y in pts:
+                    for ex in range(-rad, rad + 1):
+                        for ey in range(-rad, rad + 1):
+                            if abs(ex) + abs(ey) <= rad + 1 and 0 <= x + ex < W_ and 0 <= y + ey < H_:
+                                px[x + ex, y + ey] = c
+            for x, y in pts:
+                if 0 <= x < W_ and 0 <= y < H_:
+                    px[x, y] = 1
 
         terr = self.terr
         # water + coast
@@ -1114,30 +1410,55 @@ class World:
             if v.capital:  # taller pole
                 halo(_g(["#"] * 5), fx, fy + 8)
 
-        # people, back to front
-        for p in sorted(self.people, key=lambda q: q.y):
+        # a couple inside: heart over the house. Village being wiped out: houses on fire
+        for h, p in {p.house: p for p in self.people if p.alive and p.state == "inside" and p.house is not None}.items():
+            hx, hy = (h % GW) * T + 4, max(1, (h // GW) * T - 5 - fr % 2)
+            if p.sick or (p.partner and p.partner.sick):
+                negative(SKULL, hx + 6, max(2, hy - 1))
+                hx -= 5
+            halo(HEART, hx, hy)
+        if self.hunt and any(_tdist(p.tile, self.hunt[1].tile) <= 4 for p in self._hunters(self.hunt[0])):
+            for i, t in enumerate(self.hunt[1].houses):
+                halo(FIRE[(fr + i) % 2], (t % GW) * T + 3, max(0, (t // GW) * T - 5))
+
+        # people, back to front; the sick (a white skeleton in a black silhouette) on top
+        banner = min((p.id for p in self._hunters(self.hunt[0])), default=None) if self.hunt else None
+        for p in sorted(self.people, key=lambda q: (q.alive and q.sick, q.y)):
+            show = negative if p.sick else halo
+            if p.alive and p.state == "inside":
+                continue
             x, y = int(p.x) - 3, int(p.y) - 9
             m = 7 if p.face < 0 else 0
             if not p.alive:
                 halo(CORPSE, x - 1, y + 7, 10 if p.face < 0 else 0)
                 continue
             if p.child:
-                step = (p.state in ("go", "return")) and (fr % 2)
-                halo(CHILD, x, y + 4 + (0 if not step else 0), m)
+                if p.sick:
+                    negative([(dx, dy + 6) for dx, dy in CHILD if dy > 1] + [(dx, dy + 3) for dx, dy in SKULL_SMALL],
+                             x, y, 5 if m else 0)
+                else:
+                    halo(CHILD, x, y + 4, m)
                 continue
             if p.wounded:
-                halo(WOUNDED, x, y, m)
-                halo(PLUS, x + 2, y - 3)
+                if p.sick:
+                    negative([g for g in WOUNDED if g[1] > 4] + [(dx, dy - 2) for dx, dy in SKULL], x, y, m)
+                    halo(PLUS, x + 2, y - 8)
+                else:
+                    halo(WOUNDED, x, y, m)
+                    halo(PLUS, x + 2, y - 3)
                 continue
             phase = fr % 2
             moving = p.state in ("go", "return") and p.timer <= 0 or \
                 (p.state == "fight" and p.foe and math.hypot(p.foe.x - p.x, p.foe.y - p.y) > 8)
+            stab = p.state == "hunt" and p.prey and math.hypot(p.prey.x - p.x, p.prey.y - p.y) <= 10
             if p.state == "work":
                 pose = {"tend": "hoe", "harvest": "hoe", "chop": "axe", "build": "axe"}.get(p.task)
                 body = BODY[(pose or "walk2") + ("1" if phase else "2")] if pose else BODY["stand"]
             elif p.state == "fight":
                 body = BODY["stab1" if phase else "stab2"] if not moving else BODY["spear1" if phase else "spear2"]
-            elif moving and p.soldier:
+            elif stab:
+                body = BODY["stab1" if phase else "stab2"]
+            elif moving and p.soldier or p.state == "hunt":
                 body = BODY["spear1" if phase else "spear2"]
             elif moving and p.carry:
                 body = BODY["carry1" if phase else "carry2"]
@@ -1149,17 +1470,27 @@ class World:
                 body = BODY["stand"]
             sit = p.state == "idle" and p.sitting and not moving
             head_y = y + (2 if sit else 0)
-            gl = [(dx, dy + 3) for dx, dy in body] + [(dx, dy + (2 if sit else 0)) for dx, dy in HEADS[p.tribe]]
-            if p.soldier and p.state != "fight":
-                gl += [(dx, dy - 3) for dx, dy in SPEAR_TIP]
+            head = [(dx, dy - 4) for dx, dy in SKULL] if p.sick else HEADS[p.tribe]
+            up = 4 if p.sick else 0
+            gl = [(dx, dy + 3) for dx, dy in body] + [(dx, dy + (2 if sit else 0)) for dx, dy in head]
+            if p.soldier and p.state != "fight" and not stab:
+                gl += [(dx, dy - 3 + k) for dx, dy in SPEAR_TIP for k in ((0, -3) if up else (0,))]
             if p.carry and moving and not p.soldier:
-                gl += [(dx, dy - 3) for dx, dy in LOAD[p.carry]]
-            halo(gl, x, y, m)
+                gl += [(dx, dy - 4 - up) for dx, dy in LOAD[p.carry]] if up else \
+                    [(dx, dy - 3) for dx, dy in LOAD[p.carry]]
+            show(gl, x, y, m)
             if p.state == "idle" and sit and (fr // 3 + p.id) % 7 == 0:
                 halo(ZZZ, x + 6, head_y - 6)
+            if p.id == banner:
+                halo(FLAGS[p.tribe], x + (6 if m == 0 else 0), y - 11)
 
         for sx, sy, _ in self.sparks:
             halo(SPARK, sx - 2, sy - 2)
+
+        for p, until in self.pings:
+            rad = 15 + (until - self.tick) % 6
+            for k in (0, 1):
+                draw.ellipse((p.x - rad - k, p.y - 7 - rad - k, p.x + rad + k, p.y - 7 + rad + k), outline=0)
 
         out = Image.new("1", (400, 300), 1)
         out.paste(img, (OX, OY))
@@ -1175,7 +1506,8 @@ class World:
             by.setdefault(p.tribe, [0, 0])[1] += 1
         states = {}
         for p in alive:
-            k = "child" if p.child else "wounded" if p.wounded else "soldier" if p.soldier else (p.task or p.state)
+            k = "hunter" if p.state == "hunt" else "child" if p.child else "wounded" if p.wounded else "soldier" if p.soldier else (p.task or p.state)
             states[k] = states.get(k, 0) + 1
         return (f"t={self.tick} " + " ".join(f"T{t}:{n}v/{c}p" for t, (n, c) in sorted(by.items())) +
-                f" graves={len(self.graves)} war={sorted(self.war)} {states}")
+                f" graves={len(self.graves)} war={sorted(self.war)} births={self.births}"
+                f" sick={sum(p.sick for p in alive)} genocide={'on' if self.genocide else 'off'} {states}")

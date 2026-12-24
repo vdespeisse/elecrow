@@ -47,6 +47,8 @@ Dashboards:
 eink config --city Lyon --lang fr               # weather location (Open-Meteo, no key)
 eink config --add-calendar "https://…/basic.ics" # optional; pip install -e .[calendar]
 eink dash                                       # live clock / weather / agenda, updates every minute
+eink dash fleet --every 5                       # sysadmin demo with a simulated fleet
+eink dash agents --every 5                      # your Claude Code sessions: needs input / done / working
 eink show my_dash.py --every 60                 # your own: any render() -> PIL image
 ```
 
@@ -55,6 +57,7 @@ trade, march to war, get wounded and die, each one visible:
 
 ```bash
 eink sim --seed 42 -v            # village view (default), forever, ~1 frame/s; Ctrl-C to stop
+                                 # prints a phone remote URL (same Wi-Fi): give AIDS, genocide on/off
 eink sim civ                     # zoomed-out map with dozens of villages
 eink sim --preview sim.gif       # 120-frame GIF instead
 ```

@@ -81,8 +81,9 @@ rendering anything. Short version:
 eink text "Hello"              # text, auto-sized
 eink show photo.jpg            # image, GIF (--loop), frame folder, script.py:make_frames
 eink show X --preview out.png  # render to a file instead (look at it before sending)
-eink sim                       # living pixel village (or: eink sim civ)
+eink sim                       # living pixel village (or: eink sim civ); prints a phone remote URL
 eink dash                      # clock / weather / agenda (eink config --city ... first)
+eink dash fleet | agents       # simulated server fleet / real Claude Code sessions
 eink clear | ping
 ```
 

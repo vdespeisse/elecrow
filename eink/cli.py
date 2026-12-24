@@ -10,6 +10,7 @@
   eink show my_dash.py --every 60           re-render a Python render() every minute (live)
   eink dash [home] [--preview out.png]      built-in live dashboard (clock, weather, agenda)
   eink sim [village|civ] [--seed 7]         autonomous civilisation, ~1 frame/s, forever
+                                            (village: prints a phone remote URL; --web-port N, --no-web)
   eink config --city Lyon --lang fr         dashboard settings (~/.config/eink/config.json)
   eink text "Hello\\nworld" [--size 40] [--align left]
   eink clear | sleep | ping
@@ -22,6 +23,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 
 from PIL import Image
@@ -114,6 +116,44 @@ def cmd_dash(a):
     _run_live(a, source, f"dashboard {name}")
 
 
+def _start_web(a, world, d):
+    """Phone remote for sims that have controls; None if unavailable (the sim runs without it)."""
+    if a.no_web or not hasattr(world, "give_aids"):
+        return None
+    try:
+        from .webapp import WebApp
+        peer = d.t.where.rsplit(":", 1)[0] if d.t.name == "wifi" else None
+        web = WebApp(a.web_port, peer=peer, speed=a.speed)
+        web.apply(world)
+    except Exception as e:
+        print(f"  phone remote not started: {e}")
+        return None
+    print(f"  phone remote: {web.url}  (phone on the same Wi-Fi)" if web.ip else
+          f"  phone remote on port {web.port}, but no local network address was found")
+    return web
+
+
+def _panel_io(web, world, fn):
+    """Run a blocking panel call; the phone remote keeps being answered meanwhile."""
+    if web is None:
+        return fn()
+    err = []
+
+    def run():
+        try:
+            fn()
+        except Exception as e:
+            err.append(e)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    while t.is_alive():
+        web.apply(world)
+        t.join(0.1)
+    if err:
+        raise err[0]
+
+
 def cmd_sim(a):
     import importlib
     try:
@@ -135,35 +175,49 @@ def cmd_sim(a):
         return _preview(Animation(frames, [int(a.interval * 1000)] * len(frames)), a.preview)
     d = _connect(a)
     print(f"  via {d.transport}, {a.speed} ticks/frame, full refresh every {a.full_every} frames (Ctrl-C to stop)")
+    web = _start_web(a, world, d)
+
+    def pause(seconds):
+        web.wait(world, seconds) if web else time.sleep(seconds)
+
     since_full = None
     n = 0
     try:
         while True:
             t0 = time.time()
+            if web and web.restarted:
+                web.restarted = False
+                since_full = None       # clean full refresh for the new world
+                print(f"  {time.strftime('%H:%M:%S')} new world: seed {world.seed}")
             try:
                 full = since_full is None or (a.full_every and since_full >= a.full_every)
-                d.send_frame(world.render(), partial=not full)
+                img = world.render()
+                _panel_io(web, world, lambda: d.send_frame(img, partial=not full))
                 since_full = 0 if full else since_full + 1
             except (ConnectionError, OSError, RuntimeError) as e:
                 print(f"  {time.strftime('%H:%M:%S')} error: {e} (retrying)")
-                time.sleep(3)
+                pause(3)
                 try:
-                    d.reconnect()
+                    _panel_io(web, world, d.reconnect)
                 except Exception:
                     pass
                 since_full = None
                 continue
-            for _ in range(a.speed):
+            for _ in range(web.speed if web else a.speed):
+                if web:
+                    web.apply(world)
                 world.step()
             n += 1
             if a.verbose and n % 60 == 0:
                 print("  " + world.stats()[:160])
             rest = a.interval - (time.time() - t0)
             if rest > 0:
-                time.sleep(rest)
+                pause(rest)
     except KeyboardInterrupt:
         print(f"\nstopped at tick {world.tick}")
     finally:
+        if web:
+            web.close()
         d.close()
 
 
@@ -297,6 +351,9 @@ def build_parser():
                     help="full refresh every N frames to clear ghosting (default 600 = ~10 min; 0 = never)")
     sm.add_argument("--preview", metavar="FILE.gif", help="write an animated preview instead of sending")
     sm.add_argument("--frames", type=int, default=120, help="frames in the preview")
+    sm.add_argument("--web-port", type=int, default=8080, metavar="N",
+                    help="village: port of the phone remote (default 8080; the next free one if taken)")
+    sm.add_argument("--no-web", action="store_true", help="village: don't start the phone remote")
     sm.add_argument("-v", "--verbose", action="store_true", help="print world stats every minute")
     sm.set_defaults(func=cmd_sim)
 

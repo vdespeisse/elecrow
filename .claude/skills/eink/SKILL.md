@@ -59,6 +59,8 @@ Photos/grayscale: pass an "L"/RGB image, it is dithered. Matplotlib: figsize=(4,
 
 ```bash
 $E dash                       # built-in home dashboard, live (clock, weather, agenda/month, 24h temps)
+$E dash fleet --every 5       # sysadmin demo: status, CPU, memory of 8 SIMULATED machines
+$E dash agents --every 5      # this computer's real Claude Code sessions: needs input / done / working
 $E dash --once | --preview /tmp/d.png
 $E show my_dash.py --every 60 # any file with render() -> PIL image, re-rendered on the minute
 $E config --city Lyon --lang fr [--units fahrenheit] [--add-calendar URL_or_ics_path]
@@ -85,6 +87,11 @@ Data helpers: `data.weather(lat, lon)` (temp, code, min/max, hourly_temp, hourly
 `data.location()`, `data.events(days=7)`, `data.wmo_icon/wmo_label(code)`, `data.long_date(d, lang)`.
 Fonts: `layout.font(size, weight)` — Helvetica Neue regular/bold/light/medium/condensed/black on macOS
 (DejaVu/Arial fallback elsewhere); `mono=True` Menlo.
+- `fleet`: for real machines, replace `fetch_fleet(now)` in `eink/dashboards/fleet.py` (record format in its docstring).
+- `agents`: reads `claude agents --json --all`. "done" = finished its turn; a session that ends its turn with a
+  plain-text question also shows as done. Subagents, cloud sessions and other computers are not listed.
+  Session names are visible on the panel.
+
 Live dashboards need a running process (computer awake); run them in the background and tell the user how to stop.
 
 ## Simulations — `eink sim`
@@ -97,6 +104,13 @@ autonomous world on the panel forever (~1 frame/s; Ctrl-C to stop). `--preview o
   fighting (sparks), wounded (bent with cane and a +, limps home to heal), dead (body, then a grave).
   Children are born, grow up, age and die. Tribes: solid head / hollow head / wide hat; house styles differ.
   War from proximity + tribe temper; villages get captured; far villages of big tribes rebel.
+  Couples go into a house (heart above it) and come out with a baby. The infected are white skeletons in a black
+  silhouette; both parents and the baby come out infected if either parent was.
+  **Phone remote** (`eink/webapp.py`): `eink sim` prints a URL (port 8080, or the next free one; `--web-port N`,
+  `--no-web`) for a phone on the same Wi-Fi. "Give AIDS" infects one villager; "Genocide" (on/off) makes the
+  largest village wipe out the smallest, then the next; a slider sets the speed (1-15 ticks/frame) and
+  "Restart sim" starts a new random world. No password: anyone on the network can use it.
+  In code: `world.give_aids()`, `world.set_genocide(bool)`, `world.status()`.
 - `civ` (`eink/sims/civ.py`): map scale, 66x50 tiles of 6px, 4 tribes, dozens of villages, empires.
 `World(seed).step()` / `.render()` / `.stats()` for both.
 Only one program can drive the panel: stop `eink dash` before `eink sim` and vice versa.
@@ -113,8 +127,11 @@ Only one program can drive the panel: stop `eink dash` before `eink sim` and vic
 - The image persists with power off.
 
 ## Troubleshooting
+- Phone can't open the remote: allow incoming connections for Python if macOS asks, use the same Wi-Fi (not a
+  guest network), and turn off any VPN.
 - "No CrowPanel found": not reachable on Wi-Fi and no USB. Check power; `eink ping --usb` if plugged in.
 - Only one Wi-Fi client is served at a time; a new connection takes over from the previous one.
+  Even `eink ping` does: check for a running `eink` process first.
   Don't run `eink dash` and `eink sim` (or two scripts) at once — they steal the panel from each other.
 - Wi-Fi is 2.4 GHz only. If crowpanel.local doesn't resolve, use `--host <ip>`.
 - "did not answer" / firmware changes: `.venv/bin/pio run -d firmware -t upload` (USB; add
