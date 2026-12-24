@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-shot setup for the CrowPanel ESP32-S3 4.2" e-paper (macOS / Linux).
+# One-shot setup for the CrowPanel ESP32-S3 4.2" e-paper. Tested on macOS (Linux/Windows: see AGENTS.md).
 # Plug the board in over USB first. Safe to re-run.
 #
 #   ./setup.sh                    install, back up factory firmware, flash, test

@@ -16,7 +16,7 @@ codex        # or: claude
 and say **"set it up"**. The agent follows [`AGENTS.md`](AGENTS.md): installs everything, backs
 up the factory firmware, flashes the board, checks the screen with you, and walks you through Wi-Fi.
 
-**By hand** (macOS / Linux, Python 3.9+, board on USB):
+**By hand** (macOS, Python 3.9+, board on USB; on Linux/Windows see the hints in `AGENTS.md`):
 
 ```bash
 ./setup.sh        # install, back up factory firmware, flash, show "Hello!", join your Wi-Fi
