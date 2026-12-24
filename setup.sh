@@ -6,20 +6,23 @@
 #   ./setup.sh --variant ssd1683  flash the SSD1683 build (if the default leaves the screen blank)
 #   ./setup.sh --no-backup        skip the factory-firmware backup
 #   ./setup.sh --no-flash         only install the Python tools
+#   ./setup.sh --no-wifi          don't put the board on this computer's Wi-Fi
 set -euo pipefail
 cd "$(dirname "$0")"
 
 ENV=crowpanel42
 BACKUP=1
 FLASH=1
+WIFI=1
 for arg in "$@"; do
   case "$arg" in
     --variant) ;;
     ssd1683|--variant=ssd1683) ENV=crowpanel42_ssd1683 ;;
     uc8276c|--variant=uc8276c) ENV=crowpanel42 ;;
     --no-backup) BACKUP=0 ;;
-    --no-flash) FLASH=0; BACKUP=0 ;;
-    -h|--help) sed -n 2,9p "$0"; exit 0 ;;
+    --no-flash) FLASH=0; BACKUP=0; WIFI=0 ;;
+    --no-wifi) WIFI=0 ;;
+    -h|--help) sed -n 2,10p "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -61,12 +64,22 @@ step "Testing"
 sleep 6
 .venv/bin/eink ping --usb
 .venv/bin/eink text "Hello!" --usb
-cat <<EOF
+echo 'The screen should now say "Hello!" (blank or garbled: ./setup.sh --variant ssd1683 --no-backup).'
 
-Done. The screen should now say "Hello!" (black on white).
-  - Blank or garbled screen?  ./setup.sh --variant ssd1683 --no-backup
-  - Next: connect it to Wi-Fi (2.4 GHz). Run this yourself, it asks for the password:
-        .venv/bin/eink wifi "Your network name"
-    Then it works without the computer's USB cable: any USB charger will do.
-  - Try: .venv/bin/eink sim
-EOF
+WIFI_OK=0
+if [ "$WIFI" = 1 ]; then
+  step "Wi-Fi: putting the board on this computer's network"
+  echo "Your computer may ask you to allow access to the saved Wi-Fi password (or to type it)."
+  if .venv/bin/eink wifi; then WIFI_OK=1; fi
+fi
+
+if [ "$WIFI_OK" = 1 ]; then
+  echo
+  echo "Done. Unplug the board and power it from any USB charger: it works over Wi-Fi now."
+else
+  echo
+  echo "Done, without Wi-Fi. To add it later (2.4 GHz networks only):"
+  echo "    .venv/bin/eink wifi            # this computer's network, saved password"
+  echo "    .venv/bin/eink wifi \"Name\" --ask   # another network, type the password"
+fi
+echo "Try: .venv/bin/eink sim"

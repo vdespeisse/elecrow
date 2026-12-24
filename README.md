@@ -19,13 +19,14 @@ up the factory firmware, flashes the board, checks the screen with you, and walk
 **By hand** (macOS / Linux, Python 3.9+, board on USB):
 
 ```bash
-./setup.sh                          # install, back up factory firmware, flash, show "Hello!"
-.venv/bin/eink wifi "Your network"  # once; asks for the Wi-Fi password (2.4 GHz only)
+./setup.sh        # install, back up factory firmware, flash, show "Hello!", join your Wi-Fi
 .venv/bin/eink sim                  # watch the village
 ```
 
 If the screen stays blank after flashing, your board has the other panel controller:
-`./setup.sh --variant ssd1683 --no-backup`. After Wi-Fi is set, the board only needs power
+`./setup.sh --variant ssd1683 --no-backup`. Wi-Fi: the board joins the network your computer is
+on, using its saved password (2.4 GHz only). New network later: plug it in, `.venv/bin/eink wifi`
+(or `eink wifi "Name" --ask`). After Wi-Fi is set, the board only needs power
 (any USB charger) and keeps its last image even when unplugged.
 
 ## Use

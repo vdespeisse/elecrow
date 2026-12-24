@@ -18,13 +18,15 @@ When the user asks you to set things up, do this in order and tell them what is 
    - Shows "Hello!" → good.
    - Blank, noise or garbled → the board has the other panel controller: run
      `./setup.sh --variant ssd1683 --no-backup` and ask again.
-4. **Wi-Fi.** The user must run this **themselves in their own terminal** (it prompts for the
-   password; you must never ask for, read, store or type the Wi-Fi password):
-   ```
-   .venv/bin/eink wifi "Their network name"
-   ```
-   2.4 GHz networks only; the name is case-sensitive. Success prints `wifi=connected ip=...`.
-   Then check with `.venv/bin/eink ping` (should say `via wifi`).
+4. **Wi-Fi.** `setup.sh` ends by running `.venv/bin/eink wifi`, which puts the board on the
+   network this computer is on, using the password the computer already saved. The OS shows the
+   user a dialog to allow that (macOS keychain), or a hidden password dialog if nothing is saved.
+   Tell the user to expect it and to answer it. The password goes from the OS straight to the board:
+   never ask for it in chat, print it, store it or type it yourself.
+   - Another network than this computer's: `.venv/bin/eink wifi "Name" --ask` (dialog for the password).
+   - 2.4 GHz networks only. Success prints `wifi=connected ip=...`; check with `.venv/bin/eink ping`
+     (should say `via wifi`).
+   - New network later (moved house, new router): plug the board in over USB and run `eink wifi` again.
 5. After that the board only needs power (any USB charger); the computer talks to it over Wi-Fi
    at `crowpanel.local:3333`. Show a demo: `.venv/bin/eink sim` (Ctrl-C to stop; run it in the
    background if you start it yourself, and tell the user how to stop it).

@@ -28,8 +28,9 @@ $E show gen.py:make_frames --step 2   # call a Python function returning image(s
 $E show X --preview /tmp/out.gif      # render what the panel would get, don't send (Read it to check)
 $E text "Hello\nworld" [--size 40] [--align left]     # auto-sized if no --size; "-" reads stdin
 $E clear | sleep | ping
-$E wifi "SSID"                        # USB only; prompts for the password -> the USER must run this in
-                                      # their own terminal; never ask for or handle the password yourself
+$E wifi                              # USB only: board joins THIS computer's network with its saved
+                                      # password (OS shows the user an allow dialog). $E wifi "SSID" --ask:
+                                      # other network, hidden dialog. Never ask for/print the password.
 ```
 Common: `--rotate 180`, `--partial` (fast refresh for a still), `--preview FILE`.
 Long animations with `--loop` run until Ctrl-C: start them in the background and tell the user how to stop.

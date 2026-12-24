@@ -13,7 +13,7 @@
   eink config --city Lyon --lang fr         dashboard settings (~/.config/eink/config.json)
   eink text "Hello\\nworld" [--size 40] [--align left]
   eink clear | sleep | ping
-  eink wifi "SSID" | eink wifi --forget     (USB; prompts for password)
+  eink wifi [SSID] [--ask] | --forget       (USB; default: this computer's network + saved password)
 
 Transport: Wi-Fi (crowpanel.local:3333) if reachable, else USB. Force with
 --host HOST[:PORT] / env EPD_HOST, or --usb.
@@ -218,13 +218,31 @@ def cmd_simple(a):
 
 
 def cmd_wifi(a):
-    import getpass
-    if not a.forget and not a.ssid:
-        sys.exit("usage: eink wifi SSID   (or --forget)")
-    pw = "" if a.forget else getpass.getpass(f"Password for '{a.ssid}': ")
+    from . import wifi
     d = Display(a.port, usb=True)
-    print("Forgetting Wi-Fi..." if a.forget else "Connecting...")
-    print(d.set_wifi(None if a.forget else a.ssid, pw))
+    if a.forget:
+        print("Forgetting Wi-Fi...")
+        print(d.set_wifi(None, ""))
+        return
+    ssid = a.ssid or wifi.current_ssid()
+    if not ssid:
+        sys.exit("Couldn't tell which Wi-Fi network this computer is on: eink wifi \"Network name\"")
+    print(f"Network: {ssid}" + ("" if a.ssid else " (this computer's)"))
+    pw = None
+    if not a.ask:
+        print("Looking up the saved password (your computer may ask you to allow it)...")
+        pw = wifi.saved_password(ssid)
+    if not pw:
+        pw = wifi.ask_password(ssid)
+    if not pw:
+        sys.exit("No password: run it in a terminal, or allow the keychain / fill in the dialog.")
+    print("Connecting the board...")
+    info = d.set_wifi(ssid, pw)
+    del pw
+    print(info)
+    if "wifi=connected" not in info:
+        sys.exit("The board couldn't join. Check the network is 2.4 GHz and the password is right "
+                 "(eink wifi --ask to type it).")
 
 
 def build_parser():
@@ -300,7 +318,8 @@ def build_parser():
         sub.add_parser(name, parents=[common]).set_defaults(func=cmd_simple)
 
     w = sub.add_parser("wifi", parents=[common], help="set Wi-Fi credentials over USB")
-    w.add_argument("ssid", nargs="?")
+    w.add_argument("ssid", nargs="?", help="network name (default: the one this computer is on)")
+    w.add_argument("--ask", action="store_true", help="type the password instead of using the saved one")
     w.add_argument("--forget", action="store_true")
     w.set_defaults(func=cmd_wifi)
     return ap
